@@ -5,6 +5,8 @@ PackageVersion: 0.1.0
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
+  - RelativeFilePath: azz.exe
+    PortableCommandAlias: azz
   - RelativeFilePath: azez.exe
     PortableCommandAlias: azez
   - RelativeFilePath: azez-ui.exe
@@ -13,7 +15,7 @@ UpgradeBehavior: install
 ReleaseDate: 2026-12-07
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/blueto100/AzezDefender/releases/download/v0.1.0/AzezDefender-v0.1.0-windows-x86_64.zip
+    InstallerUrl: https://github.com/blueto100/AzezDefender/releases/download/v0.1.0/AzezDefender-x86_64-pc-windows-msvc.zip
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
 ManifestType: installer
 ManifestVersion: 1.6.0

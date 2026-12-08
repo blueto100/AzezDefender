@@ -1,4 +1,4 @@
-//! AzezDefender â€” Clean, Uncluttered "Obsidian Sentinel" Desktop UI (`eframe`/`egui`).
+//! AzezDefender - Clean, Uncluttered "Obsidian Sentinel" Desktop UI (`eframe`/`egui`).
 //!
 //! - Borderless custom top drag bar with high-res `A` logo (zero native Windows chrome)
 //! - System Tray resident via `ITaskbarList::DeleteTab` + `Shell_NotifyIconW`
@@ -355,7 +355,7 @@ impl AzezApp {
                     .and_then(|s| s.to_str())
                     .unwrap_or("App")
                     .to_string();
-                let label = format!("@{clean_name} Â· {app_stem}");
+                let label = format!("@{clean_name} | {app_stem}");
                 let id = sess.session_id.clone();
                 let tracked =
                     TrackedInstance::new(label.clone(), "Clone", self.clone_border_color, sess);
@@ -404,7 +404,7 @@ impl AzezApp {
                 Ok(np) => (
                     Some(format!("AzezDefender.Instance.{inst_name}")),
                     Some(np.vfs_dir),
-                    format!("@{inst_name} Â· {cmd_str}"),
+                    format!("@{inst_name} | {cmd_str}"),
                 ),
                 Err(e) => {
                     self.status_banner = Some((format!("Instance setup failed: {e}"), CRIMSON));
@@ -412,7 +412,7 @@ impl AzezApp {
                 }
             }
         } else {
-            (None, None, format!("Burn Â· {cmd_str}"))
+            (None, None, format!("Burn | {cmd_str}"))
         };
 
         let cfg = SandboxConfig {
@@ -501,7 +501,7 @@ impl AzezApp {
             if !inst.session.is_alive() && inst.launched_at.elapsed().as_millis() < 300 {
                 self.status_banner = Some((
                     format!(
-                        "Warning: {} exited in <300ms â€” target may have delegated execution to an existing host instance or exited immediately.",
+                        "Warning: {} exited in <300ms - target may have delegated execution to an existing host instance or exited immediately.",
                         inst.label
                     ),
                     AMBER,
@@ -628,7 +628,7 @@ impl eframe::App for AzezApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Ã—").size(16.0).color(TEXT_SECONDARY),
+                                    RichText::new("X").size(13.0).strong().color(TEXT_SECONDARY),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::NONE)
@@ -643,7 +643,7 @@ impl eframe::App for AzezApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("â€”").size(13.0).color(TEXT_SECONDARY),
+                                    RichText::new("-").size(15.0).strong().color(TEXT_SECONDARY),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::NONE)
@@ -733,7 +733,7 @@ impl eframe::App for AzezApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.small_button("Ã—").clicked() {
+                                        if ui.small_button("X").clicked() {
                                             self.status_banner = None;
                                         }
                                     },
@@ -850,7 +850,7 @@ impl AzezApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
-                                        "RAM: {:.1} MB  Â·  CPU: {:.1}%",
+                                        "RAM: {:.1} MB  |  CPU: {:.1}%",
                                         inst.ram_mb, inst.cpu_pct
                                     ))
                                     .monospace()
@@ -861,7 +861,7 @@ impl AzezApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
-                                        "PID {} Â· {} border",
+                                        "PID {} | {} border",
                                         inst.last_tel.root_pid,
                                         inst.border.label()
                                     ))
@@ -959,7 +959,7 @@ impl AzezApp {
                 );
                 if ui.button("Pick .exe...").clicked() {
                     if let Some(p) =
-                        pick_file_with_title("AzezDefender â€” Select Application (.exe)")
+                        pick_file_with_title("AzezDefender - Select Application (.exe)")
                     {
                         self.clone_app_path = p.display().to_string();
                     }
@@ -1106,7 +1106,7 @@ impl AzezApp {
                                 );
                                 ui.label(
                                     RichText::new(format!(
-                                        "{disk_mb:.2} MB on disk Â· {} files",
+                                        "{disk_mb:.2} MB on disk | {} files",
                                         item.file_count
                                     ))
                                     .size(11.5)
