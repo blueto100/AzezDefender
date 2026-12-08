@@ -1,0 +1,63 @@
+//! `azez-core` — SOTA Native Windows AI Agent Sandbox Engine.
+//!
+//! Combines Windows AppContainer isolation, Process Mitigation Policies, a crash-safe
+//! transactional NTFS DACL journal, Copy-on-Write staging/rollback, ephemeral VFS
+//! credential shielding, active honeypot tripwires, Job Object resource & UIPI limits,
+//! and plug-and-play Windows `.lnk` / Explorer Context Menu integration.
+
+pub mod app_indexer;
+pub mod appcontainer;
+pub mod audit;
+pub mod box_session;
+pub mod clone;
+pub mod config;
+pub mod cow;
+pub mod dacl;
+pub mod detonate;
+pub mod dwm_border;
+pub mod error;
+pub mod honeypot;
+pub mod instance;
+pub mod integration;
+pub mod job;
+pub mod sandbox;
+pub mod selftest;
+pub mod toolchain;
+pub mod triage;
+pub mod vfs;
+
+pub use app_indexer::{scan_installed_apps, IndexedApp};
+pub use audit::{AuditEvent, AuditEventKind, AuditLog};
+pub use box_session::{
+    burn_root_dir, cleanup_stale_burn_dirs, run_auto_burn_hygiene_test, run_persistent_state_test,
+    BoxConfig, BoxLifecycle, BoxSession, BurnSummary, GuiIsolationTier, SecureDesktopGuard,
+};
+pub use clone::{
+    instance_profile_name, instance_vault_dir, instances_root_dir, is_chromium_or_electron_app,
+    launch_cloned_instance, list_cloned_instances, CloneInstanceConfig, ClonedInstanceRecord,
+};
+pub use config::{
+    builtin_profiles, parse_ram_mb, resolve_profile, SandboxConfig, SandboxProfile, TargetScope,
+};
+pub use cow::{CowDiff, CowStage, MergeSummary};
+pub use dacl::{cleanup_stale_acls, journal_path, pending_journal_count, CleanupReport};
+pub use detonate::{DetonateConfig, DetonationReport, DetonationSession, DroppedFileInfo};
+pub use dwm_border::{apply_border_color_to_pids, BorderColor};
+pub use error::{AzezError, Result};
+pub use instance::{
+    ensure_named_instance, inspect_named_instance, list_named_instances, named_instance_dir,
+    normalize_instance_name, snapshot_named_instance, wipe_named_instance, NamedInstanceConfig,
+    NamedInstanceSummary,
+};
+pub use integration::{
+    add_to_user_path, create_windows_shortcut, desktop_dir, install_context_menu,
+    is_context_menu_installed, remove_context_menu, remove_from_user_path, ShortcutSpec,
+};
+pub use job::{query_process_image_name, JobTelemetry};
+pub use sandbox::{SandboxSession, SandboxTelemetry};
+pub use selftest::{run_probe_inside_sandbox, run_redteam_selftest, AttackCheck, SelfTestReport};
+pub use toolchain::{collect_toolchain_roots, detect_toolchain, DetectedToolchain, ToolchainKind};
+pub use triage::{
+    export_stix_2_1_bundle, triage_binary, verify_authenticode_signature, PreExecutionTriage,
+    SignatureStatus,
+};

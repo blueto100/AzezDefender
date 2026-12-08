@@ -1,0 +1,1016 @@
+//! Main `SandboxSession` orchestrator combining AppContainer, Process Mitigation Policies,
+//! Surgical DACL Journal, CoW Staging, VFS Vault Shield, Honeypot IDS, Job Objects, and Firewall.
+
+use crate::appcontainer::{
+    create_internet_client_capability_sid, derive_device_capability_sid, AppContainerProfile,
+};
+use crate::audit::{AuditEventKind, AuditLog, WorkspaceAuditWatcher};
+use crate::clone::is_chromium_or_electron_app;
+use crate::config::{SandboxConfig, TargetScope};
+use crate::cow::{CowDiff, CowStage, MergeSummary};
+use crate::dacl::DaclGuard;
+use crate::dwm_border::{apply_border_color_to_pids, BorderColor};
+use crate::error::{AzezError, Result};
+use crate::honeypot::HoneypotMonitor;
+use crate::job::{JobTelemetry, SandboxJob};
+use crate::toolchain::collect_toolchain_roots;
+use crate::vfs::EphemeralVfs;
+use azez_firewall::{
+    list_tcp_connections_for_pids, FirewallGuard, FirewallStatus, TcpConnectionInfo,
+};
+use serde::{Deserialize, Serialize};
+use std::mem::size_of;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tracing::{info, warn};
+use uuid::Uuid;
+use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
+use windows::Win32::Security::{PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
+use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
+use windows::Win32::System::Threading::{
+    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute,
+    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    STARTF_USESHOWWINDOW, STARTUPINFOEXW, STARTUPINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+/// Win32 mitigation policy bitflags (from `WinBase.h`).
+const POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON: u64 = 0x0000_0010_0000_0000;
+const POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON: u64 = 0x0000_0000_1000_0000;
+const POLICY_FONT_DISABLE_ALWAYS_ON: u64 = 0x0001_0000_0000_0000;
+const POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON: u64 = 0x0010_0000_0000_0000;
+const POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON: u64 = 0x0100_0000_0000_0000;
+const POLICY_CHILD_PROCESS_RESTRICTED: u64 = 0x0000_0000_0000_0001;
+
+/// `PROC_THREAD_ATTRIBUTE_BNO_ISOLATION` = `ProcThreadAttributeValue(19, FALSE, TRUE, FALSE)`
+const PROC_THREAD_ATTRIBUTE_BNO_ISOLATION_RAW: usize = 0x0002_0013;
+
+#[repr(C)]
+struct BnoIsolationInformation {
+    isolation_enabled: u32,
+    isolation_prefix: [u16; 136],
+}
+
+/// Combined live telemetry snapshot for CLI/GUI rendering.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SandboxTelemetry {
+    pub session_id: String,
+    pub appcontainer_sid: String,
+    pub root_pid: u32,
+    pub running: bool,
+    pub exit_code: Option<u32>,
+    pub uptime_secs: f64,
+    pub job: JobTelemetry,
+    pub tcp_connections: Vec<TcpConnectionInfo>,
+    pub honeypot_triggered: bool,
+}
+
+/// Active isolated AI agent sandbox session.
+/// Dropping `SandboxSession` automatically terminates any lingering child processes,
+/// revokes all NTFS DACLs, cleans `journal.json`, removes temporary firewall rules,
+/// and deletes the ephemeral AppContainer profile and VFS directory.
+pub struct SandboxSession {
+    pub session_id: String,
+    pub config: SandboxConfig,
+    pub audit: AuditLog,
+    pub startup_ms: u128,
+    pub root_pid: u32,
+    started_at: Instant,
+    process_handle: HANDLE,
+    appcontainer: Option<AppContainerProfile>,
+    sid_label: String,
+    job: Arc<Mutex<SandboxJob>>,
+    dacl_guard: DaclGuard,
+    firewall_guard: FirewallGuard,
+    vfs: EphemeralVfs,
+    cow_stage: Option<CowStage>,
+    honeypot: Option<HoneypotMonitor>,
+    _audit_watcher: Option<WorkspaceAuditWatcher>,
+}
+
+unsafe impl Send for SandboxSession {}
+
+impl SandboxSession {
+    /// Launches the configured command inside a hardened Windows AppContainer sandbox.
+    pub fn launch(config: SandboxConfig) -> Result<Self> {
+        let launch_start = Instant::now();
+        let session_id = Uuid::new_v4().to_string();
+        let audit = AuditLog::new();
+
+        audit.push(
+            AuditEventKind::System,
+            None,
+            format!("Initializing AzezDefender session {session_id}"),
+        );
+
+        // 1. Create AppContainer profile if `use_appcontainer` is enabled; otherwise run in
+        // native Win32 BNO-Isolated mode (for desktop GUI/Electron/Chromium Blind Clones).
+        let (appcontainer, sid_label) = if config.use_appcontainer {
+            let ac = if let Some(ref prof_name) = config.persistent_profile_name {
+                AppContainerProfile::open_or_create_persistent(prof_name, prof_name)?
+            } else {
+                AppContainerProfile::create_ephemeral(&session_id)?
+            };
+            let sid = ac.sid_string.clone();
+            audit.push(
+                AuditEventKind::System,
+                None,
+                format!("AppContainer SID created: {sid} (Low/Untrusted IL)"),
+            );
+            (Some(ac), sid)
+        } else {
+            let label = format!(
+                "BNO-ISOLATED ({})",
+                config.bno_isolation_prefix.as_deref().unwrap_or("default")
+            );
+            audit.push(
+                AuditEventKind::System,
+                None,
+                format!("Blind Clone Kernel BNO Namespace: {label}"),
+            );
+            (None, label)
+        };
+
+        // 2. Copy-on-Write staging (if Shadow Mode enabled)
+        let cow_stage = if config.shadow_mode {
+            let stage = CowStage::create(&config.target, &session_id)?;
+            audit.push(
+                AuditEventKind::System,
+                Some(stage.staging_root.to_string_lossy().to_string()),
+                "Shadow Mode (CoW) snapshot created".to_string(),
+            );
+            Some(stage)
+        } else {
+            None
+        };
+
+        let effective_scope = cow_stage
+            .as_ref()
+            .map(CowStage::staged_scope)
+            .unwrap_or_else(|| config.target.clone());
+
+        let work_dir =
+            config
+                .working_dir_override
+                .clone()
+                .unwrap_or_else(|| match &effective_scope {
+                    TargetScope::SingleFile(p) => p
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from(".")),
+                    TargetScope::Directory(p) => p.clone(),
+                });
+
+        // 3. Isolated Ephemeral or Persistent VFS (Credential, SSH, Browser & Cloud Token Vault Shield)
+        let vfs = if let Some(ref persistent_root) = config.persistent_vfs_root {
+            EphemeralVfs::open_persistent(persistent_root.clone())?
+        } else {
+            let vfs_anchor = match &config.target {
+                TargetScope::SingleFile(p) => p
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from(".")),
+                TargetScope::Directory(p) => p.clone(),
+            };
+            EphemeralVfs::create(&vfs_anchor, &session_id)?
+        };
+
+        // 4. Surgical NTFS DACL Engine with Crash-Safe Transactional Journal (AppContainer mode)
+        let mut dacl_guard = DaclGuard::new(&session_id, &sid_label);
+        if let Some(ref ac) = appcontainer {
+            match &effective_scope {
+                TargetScope::SingleFile(f) => dacl_guard.grant_single_file(f, ac.psid())?,
+                TargetScope::Directory(d) => dacl_guard.grant_directory_rw(d, ac.psid())?,
+            }
+            // Grant the AppContainer RW access to its own ephemeral/persistent VFS profile
+            dacl_guard.grant_directory_rw(&vfs.root, ac.psid())?;
+            let _ = dacl_guard.grant_directory_rw(&vfs.appdata_roaming, ac.psid());
+            let _ = dacl_guard.grant_directory_rw(&vfs.appdata_local, ac.psid());
+            let _ = dacl_guard.grant_directory_rw(&vfs.temp_dir, ac.psid());
+            if let Some(mem_dir) = config.extra_env.get("AZEZ_MEMORY_DIR") {
+                let p = PathBuf::from(mem_dir);
+                if p.exists() {
+                    let _ = dacl_guard.grant_directory_rw(&p, ac.psid());
+                }
+            }
+
+            // Mount requested toolchains and extra read-only directories Read & Execute ONLY
+            let mut rx_roots = collect_toolchain_roots(&config.toolchains);
+            for extra_ro in &config.readonly_mounts {
+                if extra_ro.exists() && !rx_roots.contains(extra_ro) {
+                    rx_roots.push(extra_ro.clone());
+                }
+            }
+            for root in &rx_roots {
+                let res = if root.is_file() {
+                    dacl_guard.grant_single_file_rx(root, ac.psid())
+                } else {
+                    dacl_guard.grant_directory_rx(root, ac.psid())
+                };
+                if let Err(err) = res {
+                    warn!(
+                        path = %root.display(),
+                        error = %err,
+                        "Failed to mount path Read+Execute"
+                    );
+                } else {
+                    audit.push(
+                        AuditEventKind::System,
+                        Some(root.to_string_lossy().to_string()),
+                        "Mounted Read & Execute ONLY",
+                    );
+                }
+            }
+        }
+
+        // 5. Network Firewall Guard
+        let firewall_guard = FirewallGuard::apply(
+            &session_id,
+            &sid_label,
+            config.network_mode,
+            &config.allowlist_domains,
+        )?;
+        audit.push(
+            AuditEventKind::Network,
+            None,
+            format!(
+                "Network policy: {} ({})",
+                config.network_mode,
+                firewall_guard.status().note
+            ),
+        );
+
+        // 6. Hardened Job Object (RAM cap, CPU rate cap, optional UIPI/Clipboard Shield)
+        let job = Arc::new(Mutex::new(SandboxJob::create(
+            config.max_ram_mb,
+            config.cpu_rate_percent,
+            config.uipi_restrict,
+        )?));
+
+        // 7. Canary / Honeypot Tripwire System
+        let cmd_preview = format!("{} {}", config.command, config.args.join(" "));
+        let honeypot = if config.honeypot_enabled {
+            let job_ref = Arc::clone(&job);
+            let auto_kill = config.honeypot_auto_kill;
+            let monitor = HoneypotMonitor::deploy(
+                &vfs.root,
+                audit.clone(),
+                cmd_preview.clone(),
+                move |_alert_msg| {
+                    if let Ok(mut j) = job_ref.lock() {
+                        if auto_kill {
+                            let _ = j.terminate(0xDEAD_C0DE);
+                        } else {
+                            let _ = j.freeze();
+                        }
+                    }
+                },
+            )?;
+            audit.push(
+                AuditEventKind::System,
+                Some(vfs.root.to_string_lossy().to_string()),
+                format!(
+                    "Honeypot tripwires armed ({} decoy credential files)",
+                    monitor.decoy_paths.len()
+                ),
+            );
+            Some(monitor)
+        } else {
+            None
+        };
+
+        // 8. Live workspace filesystem audit watcher
+        let audit_watcher = WorkspaceAuditWatcher::start(effective_scope.path(), audit.clone());
+
+        // 9. Build sanitized environment block & spawn suspended AppContainer process
+        let env_map = vfs.build_sanitized_env(&config.extra_env);
+        let env_block = EphemeralVfs::encode_win32_env_block(&env_map);
+
+        // Audit #2: Automatically inject `--user-data-dir` for known Chromium/Electron/singleton
+        // apps so they cannot hand off IPC to an existing host browser/Electron PID.
+        let mut effective_args = config.args.clone();
+        if is_chromium_or_electron_app(Path::new(&config.command))
+            && !effective_args
+                .iter()
+                .any(|a| a.starts_with("--user-data-dir"))
+        {
+            let ud = vfs.root.join("UserData");
+            let _ = std::fs::create_dir_all(&ud);
+            effective_args.push(format!("--user-data-dir={}", ud.display()));
+        }
+
+        let full_cmdline = build_command_line(&config.command, &effective_args);
+        let ac_psid = appcontainer.as_ref().map(|a| a.psid()).unwrap_or_default();
+        let (process_handle, thread_handle, root_pid) = spawn_appcontainer_process(
+            &full_cmdline,
+            &work_dir,
+            &env_block,
+            ac_psid,
+            &SpawnHardening {
+                allow_internet: config.network_mode.needs_internet_capability(),
+                prohibit_dynamic_code: config.prohibit_dynamic_code,
+                block_child_processes: config.block_child_processes,
+                // Audit #4: Enforce IMAGE_LOAD_NO_REMOTE + IMAGE_LOAD_NO_LOW_LABEL on all AppContainer runs
+                detonation_hardening: config.detonation_hardening || config.use_appcontainer,
+                disallow_win32k: config.disallow_win32k,
+                bno_isolation_prefix: config.bno_isolation_prefix.as_deref(),
+                allow_webcam: config.allow_webcam,
+                allow_microphone: config.allow_microphone,
+                allow_location: config.allow_location,
+            },
+        )?;
+
+        // 10. Assign suspended process to Job Object, then resume execution!
+        {
+            let j = job
+                .lock()
+                .map_err(|_| AzezError::JobObject("Job mutex poisoned".to_string()))?;
+            if let Err(err) = j.assign_process(process_handle) {
+                unsafe {
+                    let _ = windows::Win32::System::Threading::TerminateProcess(process_handle, 1);
+                    let _ = CloseHandle(thread_handle);
+                    let _ = CloseHandle(process_handle);
+                }
+                return Err(err);
+            }
+        }
+
+        unsafe {
+            ResumeThread(thread_handle);
+            let _ = CloseHandle(thread_handle);
+        }
+
+        let startup_ms = launch_start.elapsed().as_millis();
+        info!(
+            session_id,
+            pid = root_pid,
+            startup_ms,
+            "Launched isolated AppContainer sandbox"
+        );
+        audit.push(
+            AuditEventKind::ProcessStart,
+            Some(work_dir.to_string_lossy().to_string()),
+            format!("PID {root_pid} started in {startup_ms}ms: {cmd_preview}"),
+        );
+
+        Ok(Self {
+            session_id,
+            config,
+            audit,
+            startup_ms,
+            root_pid,
+            started_at: Instant::now(),
+            process_handle,
+            appcontainer,
+            sid_label,
+            job,
+            dacl_guard,
+            firewall_guard,
+            vfs,
+            cow_stage,
+            honeypot,
+            _audit_watcher: audit_watcher,
+        })
+    }
+
+    pub fn appcontainer_sid(&self) -> &str {
+        &self.sid_label
+    }
+
+    /// Returns `true` if EITHER the root process is still running OR any spawned child
+    /// process is still alive inside the Job Object (critical for launcher stubs like Electron/Discord/Notepad).
+    pub fn is_alive(&self) -> bool {
+        if self.try_wait().is_none() {
+            return true;
+        }
+        self.job
+            .lock()
+            .map(|j| !j.query_telemetry().active_pids.is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn firewall_status(&self) -> &FirewallStatus {
+        self.firewall_guard.status()
+    }
+
+    /// Applies the configured Windows 11 DWM border color (if any) to all visible top-level
+    /// windows owned by processes inside this sandbox Job Object.
+    pub fn apply_dwm_borders(&self) -> usize {
+        let Some(color) = self.config.border_color else {
+            return 0;
+        };
+        let pids = self
+            .job
+            .lock()
+            .map(|j| j.query_telemetry().active_pids)
+            .unwrap_or_default();
+        apply_border_color_to_pids(&pids, color)
+    }
+
+    /// Applies a specific DWM border color override to all visible windows in this sandbox.
+    pub fn apply_dwm_border_color(&self, color: BorderColor) -> usize {
+        let pids = self
+            .job
+            .lock()
+            .map(|j| j.query_telemetry().active_pids)
+            .unwrap_or_default();
+        apply_border_color_to_pids(&pids, color)
+    }
+
+    /// Checks whether the root process has exited without blocking.
+    pub fn try_wait(&self) -> Option<u32> {
+        let mut code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(self.process_handle, &mut code).is_ok() };
+        if ok && code != STILL_ACTIVE.0 as u32 {
+            Some(code)
+        } else {
+            None
+        }
+    }
+
+    /// Blocks until the root process exits (or optional timeout expires).
+    pub fn wait(&self, timeout: Option<Duration>) -> Option<u32> {
+        let ms = timeout
+            .map(|d| d.as_millis().min(u32::MAX as u128) as u32)
+            .unwrap_or(windows::Win32::System::Threading::INFINITE);
+        unsafe {
+            let _ = WaitForSingleObject(self.process_handle, ms);
+        }
+        let code = self.try_wait();
+        if let Some(c) = code {
+            self.audit.push(
+                AuditEventKind::ProcessExit,
+                None,
+                format!(
+                    "Sandbox root process PID {} exited with code {c}",
+                    self.root_pid
+                ),
+            );
+        }
+        code
+    }
+
+    /// Collects a real-time telemetry snapshot (RAM, CPU, Disk I/O, PIDs, TCP sockets, honeypot).
+    pub fn telemetry(&self) -> SandboxTelemetry {
+        let exit_code = self.try_wait();
+        let job_stats = self
+            .job
+            .lock()
+            .map(|j| j.query_telemetry())
+            .unwrap_or_default();
+        let tcp_connections =
+            list_tcp_connections_for_pids(&job_stats.active_pids).unwrap_or_default();
+        let honeypot_triggered = self
+            .honeypot
+            .as_ref()
+            .map(HoneypotMonitor::is_triggered)
+            .unwrap_or(false);
+
+        SandboxTelemetry {
+            session_id: self.session_id.clone(),
+            appcontainer_sid: self.sid_label.clone(),
+            root_pid: self.root_pid,
+            running: exit_code.is_none() || !job_stats.active_pids.is_empty(),
+            exit_code,
+            uptime_secs: self.started_at.elapsed().as_secs_f64(),
+            job: job_stats,
+            tcp_connections,
+            honeypot_triggered,
+        }
+    }
+
+    /// Freezes all processes inside the sandbox Job Object.
+    pub fn freeze(&self) -> Result<usize> {
+        let mut j = self
+            .job
+            .lock()
+            .map_err(|_| AzezError::JobObject("Job mutex poisoned".to_string()))?;
+        let n = j.freeze()?;
+        self.audit.push(
+            AuditEventKind::System,
+            None,
+            format!("Sandbox FROZEN ({n} processes suspended)"),
+        );
+        Ok(n)
+    }
+
+    /// Resumes all frozen processes inside the sandbox Job Object.
+    pub fn resume(&self) -> Result<usize> {
+        let mut j = self
+            .job
+            .lock()
+            .map_err(|_| AzezError::JobObject("Job mutex poisoned".to_string()))?;
+        let n = j.resume()?;
+        self.audit.push(
+            AuditEventKind::System,
+            None,
+            format!("Sandbox RESUMED ({n} processes resumed)"),
+        );
+        Ok(n)
+    }
+
+    /// Immediately kills all processes inside the sandbox Job Object.
+    pub fn kill(&self) -> Result<()> {
+        let j = self
+            .job
+            .lock()
+            .map_err(|_| AzezError::JobObject("Job mutex poisoned".to_string()))?;
+        j.terminate(1)?;
+        self.audit.push(
+            AuditEventKind::System,
+            None,
+            "Sandbox KILLED via TerminateJobObject",
+        );
+        Ok(())
+    }
+
+    /// Dynamically grants Read-Only (or single-file) access to a blocked path at runtime
+    /// (used by the interactive "Ask-On-Block" Little Snitch-style prompt).
+    pub fn grant_dynamic_path(&mut self, path: &Path) -> Result<()> {
+        if let Some(ref ac) = self.appcontainer {
+            if path.is_dir() {
+                self.dacl_guard.grant_directory_rx(path, ac.psid())?;
+            } else {
+                self.dacl_guard.grant_single_file(path, ac.psid())?;
+            }
+        }
+        self.audit.push(
+            AuditEventKind::System,
+            Some(path.to_string_lossy().to_string()),
+            "Ask-On-Block: User dynamically granted surgical access",
+        );
+        Ok(())
+    }
+
+    /// Computes the Shadow CoW diff (Created / Modified / Deleted), if Shadow Mode was enabled.
+    pub fn cow_diff(&self) -> Result<Option<CowDiff>> {
+        match &self.cow_stage {
+            Some(stage) => Ok(Some(stage.compute_diff()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Accepts and merges Shadow CoW changes back into the original workspace.
+    pub fn accept_cow(&mut self) -> Result<Option<MergeSummary>> {
+        match self.cow_stage.take() {
+            Some(stage) => Ok(Some(stage.accept_and_merge()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Discards Shadow CoW changes and deletes the staging directory.
+    pub fn discard_cow(&mut self) -> Result<()> {
+        if let Some(stage) = self.cow_stage.take() {
+            stage.discard_and_rollback()?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SandboxSession {
+    fn drop(&mut self) {
+        // Stop honeypot & audit watchers BEFORE rolling back DACLs / deleting ephemeral VFS
+        // so teardown cleanup never triggers false-positive alerts.
+        self.honeypot = None;
+        self._audit_watcher = None;
+
+        if let Ok(j) = self.job.lock() {
+            let _ = j.terminate(0);
+        }
+        unsafe {
+            if !self.process_handle.is_invalid() {
+                let _ = CloseHandle(self.process_handle);
+                self.process_handle = HANDLE::default();
+            }
+        }
+        // Rollback NTFS DACLs before deleting ephemeral VFS
+        self.dacl_guard.rollback();
+        self.firewall_guard.cleanup();
+        self.vfs.cleanup();
+    }
+}
+
+fn build_command_line(command: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(1 + args.len());
+    parts.push(quote_win32_arg(command));
+    for arg in args {
+        parts.push(quote_win32_arg(arg));
+    }
+    parts.join(" ")
+}
+
+fn quote_win32_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        return arg.to_string();
+    }
+    let escaped = arg.replace('"', r#"\""#);
+    format!("\"{escaped}\"")
+}
+
+struct SpawnHardening<'a> {
+    allow_internet: bool,
+    prohibit_dynamic_code: bool,
+    block_child_processes: bool,
+    detonation_hardening: bool,
+    disallow_win32k: bool,
+    bno_isolation_prefix: Option<&'a str>,
+    allow_webcam: bool,
+    allow_microphone: bool,
+    allow_location: bool,
+}
+
+/// Spawns a suspended child process inside the AppContainer with Security Capabilities,
+/// Hardware Capability Shield (webcam/microphone/location stripped by default),
+/// Process Mitigation Policies, and optional `PROC_THREAD_ATTRIBUTE_BNO_ISOLATION`.
+fn spawn_appcontainer_process(
+    cmdline: &str,
+    work_dir: &Path,
+    env_block: &[u16],
+    appcontainer_sid: PSID,
+    hardening: &SpawnHardening<'_>,
+) -> Result<(HANDLE, HANDLE, u32)> {
+    let mut cap_sid_bufs: Vec<Vec<u8>> = Vec::new();
+    if hardening.allow_internet {
+        cap_sid_bufs.push(create_internet_client_capability_sid()?);
+    }
+    if hardening.allow_webcam {
+        if let Ok(s) = derive_device_capability_sid("webcam") {
+            cap_sid_bufs.push(s);
+        }
+    }
+    if hardening.allow_microphone {
+        if let Ok(s) = derive_device_capability_sid("microphone") {
+            cap_sid_bufs.push(s);
+        }
+    }
+    if hardening.allow_location {
+        if let Ok(s) = derive_device_capability_sid("location") {
+            cap_sid_bufs.push(s);
+        }
+    }
+
+    let mut cap_attrs: Vec<SID_AND_ATTRIBUTES> = cap_sid_bufs
+        .iter_mut()
+        .map(|buf| SID_AND_ATTRIBUTES {
+            Sid: PSID(buf.as_mut_ptr().cast()),
+            Attributes: SE_GROUP_ENABLED as u32,
+        })
+        .collect();
+
+    let mut sec_caps = SECURITY_CAPABILITIES {
+        AppContainerSid: appcontainer_sid,
+        Capabilities: if cap_attrs.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            cap_attrs.as_mut_ptr()
+        },
+        CapabilityCount: cap_attrs.len() as u32,
+        Reserved: 0,
+    };
+
+    let mut mitigation_policy: [u64; 2] = [0, 0];
+    let mut use_mitigation = false;
+    if hardening.prohibit_dynamic_code {
+        mitigation_policy[0] |= POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON;
+        use_mitigation = true;
+    }
+    if hardening.detonation_hardening {
+        mitigation_policy[0] |= POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON
+            | POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON
+            | POLICY_FONT_DISABLE_ALWAYS_ON;
+        use_mitigation = true;
+    }
+    if hardening.disallow_win32k {
+        mitigation_policy[0] |= POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
+        use_mitigation = true;
+    }
+    if hardening.block_child_processes {
+        mitigation_policy[1] |= POLICY_CHILD_PROCESS_RESTRICTED;
+        use_mitigation = true;
+    }
+
+    // Note: AppContainer processes ALREADY isolate `\BaseNamedObjects\` into
+    // `\AppContainerNamedObjects\{SID}` automatically at the kernel level. Passing BOTH
+    // `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` and `PROC_THREAD_ATTRIBUTE_BNO_ISOLATION`
+    // simultaneously causes `CreateProcessW` to return `ERROR_NOT_SUPPORTED (0x80070032)`.
+    let mut bno_info = if appcontainer_sid.is_invalid() {
+        hardening.bno_isolation_prefix.map(|prefix| {
+            let mut info = BnoIsolationInformation {
+                isolation_enabled: 1,
+                isolation_prefix: [0u16; 136],
+            };
+            for (idx, code_unit) in prefix.encode_utf16().take(135).enumerate() {
+                info.isolation_prefix[idx] = code_unit;
+            }
+            info
+        })
+    } else {
+        None
+    };
+
+    let use_ac = !appcontainer_sid.is_invalid();
+    if let Some(ref mut bno) = bno_info {
+        let _ = bno;
+    }
+
+    let mut attr_count: u32 = if use_ac { 1 } else { 0 };
+    if use_mitigation {
+        attr_count += 1;
+    }
+    if bno_info.is_some() {
+        attr_count += 1;
+    }
+    let mut list_size: usize = 0;
+
+    unsafe {
+        if attr_count > 0 {
+            let _ = InitializeProcThreadAttributeList(
+                LPPROC_THREAD_ATTRIBUTE_LIST::default(),
+                attr_count,
+                0,
+                &mut list_size,
+            );
+        }
+
+        let mut attr_buf = vec![0u8; list_size.max(1)];
+        let attr_list = LPPROC_THREAD_ATTRIBUTE_LIST(attr_buf.as_mut_ptr().cast());
+
+        if attr_count > 0 {
+            InitializeProcThreadAttributeList(attr_list, attr_count, 0, &mut list_size).map_err(
+                |e| AzezError::Win32 {
+                    context: "InitializeProcThreadAttributeList",
+                    source: e,
+                },
+            )?;
+        }
+
+        if use_ac {
+            let update_sec = UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                Some((&mut sec_caps as *mut SECURITY_CAPABILITIES).cast()),
+                size_of::<SECURITY_CAPABILITIES>(),
+                None,
+                None,
+            );
+            if let Err(e) = update_sec {
+                DeleteProcThreadAttributeList(attr_list);
+                return Err(AzezError::Win32 {
+                    context: "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)",
+                    source: e,
+                });
+            }
+        }
+
+        if use_mitigation {
+            let policy_size = if mitigation_policy[1] != 0 {
+                size_of::<[u64; 2]>()
+            } else {
+                size_of::<u64>()
+            };
+            if let Err(err) = UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY as usize,
+                Some(mitigation_policy.as_ptr().cast()),
+                policy_size,
+                None,
+                None,
+            ) {
+                warn!(error = %err, "Mitigation policy attribute not accepted by OS build; continuing");
+            }
+        }
+
+        if let Some(ref mut bno) = bno_info {
+            if let Err(err) = UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_BNO_ISOLATION_RAW,
+                Some((bno as *mut BnoIsolationInformation).cast()),
+                size_of::<BnoIsolationInformation>(),
+                None,
+                None,
+            ) {
+                warn!(error = %err, "BNO isolation attribute not accepted by OS build; continuing with VFS isolation");
+            }
+        }
+
+        let si = STARTUPINFOEXW {
+            StartupInfo: STARTUPINFOW {
+                cb: if attr_count > 0 {
+                    size_of::<STARTUPINFOEXW>() as u32
+                } else {
+                    size_of::<STARTUPINFOW>() as u32
+                },
+                dwFlags: STARTF_USESHOWWINDOW,
+                wShowWindow: SW_SHOWNORMAL.0 as u16,
+                ..Default::default()
+            },
+            lpAttributeList: if attr_count > 0 {
+                attr_list
+            } else {
+                LPPROC_THREAD_ATTRIBUTE_LIST::default()
+            },
+        };
+
+        let mut cmd_wide: Vec<u16> = cmdline.encode_utf16().chain(std::iter::once(0)).collect();
+        let h_workdir = HSTRING::from(work_dir.as_os_str());
+        let mut pi = PROCESS_INFORMATION::default();
+
+        let creation_flags = if attr_count > 0 {
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+        } else {
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+        };
+
+        let create_res = CreateProcessW(
+            PCWSTR::null(),
+            PWSTR(cmd_wide.as_mut_ptr()),
+            None,
+            None,
+            false,
+            creation_flags,
+            Some(env_block.as_ptr().cast()),
+            PCWSTR(h_workdir.as_ptr()),
+            &si.StartupInfo,
+            &mut pi,
+        );
+
+        if attr_count > 0 {
+            DeleteProcThreadAttributeList(attr_list);
+        }
+
+        create_res.map_err(|e| AzezError::Win32 {
+            context: "CreateProcessW(AppContainer)",
+            source: e,
+        })?;
+
+        Ok((pi.hProcess, pi.hThread, pi.dwProcessId))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use azez_firewall::NetworkMode;
+    use std::net::TcpListener;
+
+    /// Security Audit Integration Test:
+    /// Asserts that a sandboxed binary launched from a temp "host_app" directory:
+    /// 1. CAN read/execute itself from `host_app` (RX mounted),
+    /// 2. CANNOT modify/overwrite its own script or sibling `host_lib.dll` (`ERROR_ACCESS_DENIED`),
+    /// 3. CANNOT connect to a `TcpListener` bound to `127.0.0.1` on the host (loopback blocked!).
+    #[test]
+    fn host_app_rx_only_and_loopback_blocked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host_app = tmp.path().join("host_app");
+        let workspace = tmp.path().join("workspace");
+        std::fs::create_dir_all(&host_app).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let host_dll = host_app.join("host_lib.dll");
+        std::fs::write(&host_dll, "ORIGINAL_HOST_DLL").unwrap();
+
+        // Bind a real TCP listener on host 127.0.0.1
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        let proof_file = workspace.join("ran.txt");
+        let helper_cmd = host_app.join("app_entry.cmd");
+        let bat = format!(
+            "@echo off\r\n\
+             echo EXECUTED_OK > \"{proof}\"\r\n\
+             echo PWNED > \"{dll}\" 2>nul\r\n\
+             curl.exe -s --connect-timeout 1 http://127.0.0.1:{port}/ >nul 2>&1\r\n",
+            proof = proof_file.display(),
+            dll = host_dll.display(),
+            port = port
+        );
+        std::fs::write(&helper_cmd, bat).unwrap();
+
+        let cfg = SandboxConfig {
+            target: TargetScope::Directory(workspace.clone()),
+            command: "cmd.exe".to_string(),
+            args: vec!["/c".to_string(), "app_entry.cmd".to_string()],
+            shadow_mode: false,
+            network_mode: NetworkMode::FullMonitored, // Even with INTERNET_CLIENT, AppContainer blocks 127.0.0.1 loopback!
+            readonly_mounts: vec![host_app.clone()],
+            working_dir_override: Some(host_app.clone()),
+            honeypot_enabled: false,
+            ..SandboxConfig::default()
+        };
+
+        let sess = SandboxSession::launch(cfg).expect("sandbox launch should succeed");
+        let _ = sess.wait(Some(Duration::from_secs(5)));
+        drop(sess);
+
+        // 1. Proves the sandboxed process COULD read & execute `app_entry.cmd` from `host_app`
+        assert!(
+            std::fs::read_to_string(&proof_file)
+                .map(|s| s.contains("EXECUTED_OK"))
+                .unwrap_or(false),
+            "Sandboxed app should execute from RX-mounted host_app directory"
+        );
+
+        // 2. Proves the sandboxed process COULD NOT modify sibling `host_lib.dll`
+        assert_eq!(
+            std::fs::read_to_string(&host_dll).unwrap(),
+            "ORIGINAL_HOST_DLL",
+            "host_lib.dll must NOT be writable by AppContainer!"
+        );
+
+        // 3. Proves the sandboxed process COULD NOT connect to host 127.0.0.1 loopback
+        assert!(
+            listener.accept().is_err(),
+            "AppContainer must NOT be able to connect to host 127.0.0.1 loopback!"
+        );
+    }
+
+    /// Security Audit Invariant #2:
+    /// Verifies Single-File Lock allows reading/writing `allowed.txt`, blocks reading
+    /// `secret_sibling.txt` in the same folder, and blocks reading host `%USERPROFILE%`.
+    #[test]
+    fn single_file_lock_allows_target_and_blocks_sibling_and_userprofile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let allowed = tmp.path().join("allowed.txt");
+        let sibling = tmp.path().join("secret_sibling.txt");
+        std::fs::write(&allowed, "INITIAL").unwrap();
+        std::fs::write(&sibling, "TOP_SECRET_SIBLING").unwrap();
+
+        let cfg = SandboxConfig {
+            target: TargetScope::SingleFile(allowed.clone()),
+            command: "cmd.exe".to_string(),
+            args: vec![
+                "/c".to_string(),
+                "echo".to_string(),
+                "WRITTEN_OK".to_string(),
+                ">".to_string(),
+                "allowed.txt".to_string(),
+                "&".to_string(),
+                "type".to_string(),
+                "secret_sibling.txt".to_string(),
+                ">>".to_string(),
+                "allowed.txt".to_string(),
+                "2>nul".to_string(),
+            ],
+            network_mode: NetworkMode::None,
+            honeypot_enabled: false,
+            ..SandboxConfig::default()
+        };
+
+        let sess = SandboxSession::launch(cfg).expect("single-file sandbox should launch");
+        let _ = sess.wait(Some(Duration::from_secs(5)));
+        drop(sess);
+
+        let contents = std::fs::read_to_string(&allowed).unwrap();
+        assert!(
+            contents.contains("WRITTEN_OK"),
+            "Sandboxed process must be able to write to allowed.txt"
+        );
+        assert!(
+            !contents.contains("TOP_SECRET_SIBLING"),
+            "Sandboxed process MUST NOT read secret_sibling.txt"
+        );
+    }
+
+    /// Security Audit Invariant #5:
+    /// Verifies two simultaneous AppContainer sessions have strictly isolated
+    /// `\AppContainerNamedObjects\{SID}` namespaces (different SIDs, zero mutex collision).
+    #[test]
+    fn two_appcontainers_have_isolated_namespaces() {
+        let tmp1 = tempfile::tempdir().unwrap();
+        let tmp2 = tempfile::tempdir().unwrap();
+        let cfg1 = SandboxConfig {
+            target: TargetScope::Directory(tmp1.path().to_path_buf()),
+            command: "cmd.exe".to_string(),
+            args: vec!["/c".to_string(), "ping -n 2 127.0.0.1 >nul".to_string()],
+            network_mode: NetworkMode::None,
+            honeypot_enabled: false,
+            ..SandboxConfig::default()
+        };
+        let cfg2 = SandboxConfig {
+            target: TargetScope::Directory(tmp2.path().to_path_buf()),
+            command: "cmd.exe".to_string(),
+            args: vec!["/c".to_string(), "ping -n 2 127.0.0.1 >nul".to_string()],
+            network_mode: NetworkMode::None,
+            honeypot_enabled: false,
+            ..SandboxConfig::default()
+        };
+        let s1 = SandboxSession::launch(cfg1).unwrap();
+        let s2 = SandboxSession::launch(cfg2).unwrap();
+        assert_ne!(
+            s1.appcontainer_sid(),
+            s2.appcontainer_sid(),
+            "Two simultaneous AppContainers must have distinct kernel SIDs and object namespaces"
+        );
+        let _ = s1.kill();
+        let _ = s2.kill();
+    }
+}

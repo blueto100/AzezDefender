@@ -1,0 +1,14 @@
+name = "mcp-server"
+description = "Local Model Context Protocol (MCP) server with monitored network, Node/Python toolchains, 2GB RAM ceiling, and credential vault isolation."
+default_command = "node"
+default_args = []
+shadow_mode = false
+network_mode = "full-monitored"
+allowlist_domains = []
+toolchains = ["node", "python", "uv"]
+max_ram_mb = 2048
+cpu_rate_percent = 75
+prohibit_dynamic_code = false
+block_child_processes = false
+honeypot_enabled = true
+honeypot_auto_kill = false

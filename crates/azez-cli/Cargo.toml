@@ -1,0 +1,27 @@
+[package]
+name = "azez-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fast plug-and-play CLI for AzezDefender native Windows AI Agent Sandbox."
+build = "../../build.rs"
+
+[[bin]]
+name = "azz"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+azez-core = { path = "../azez-core" }
+azez-firewall = { path = "../azez-firewall" }
+chrono.workspace = true
+clap.workspace = true
+colored.workspace = true
+comfy-table.workspace = true
+ctrlc.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

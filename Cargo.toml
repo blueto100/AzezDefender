@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/azez-core",
+    "crates/azez-firewall",
+    "crates/azez-cli",
+    "crates/azez-gui",
+    "crates/azez-shellext",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Omar Kamal <blueto100@users.noreply.github.com>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/blueto100/AzezDefender"
+homepage = "https://github.com/blueto100/AzezDefender"
+description = "SOTA Native Windows AI Agent Sandbox — Zero-bloat AppContainer isolation, crash-safe DACL journal, Copy-on-Write rollback, and active honeypot defense."
+keywords = ["sandbox", "windows", "appcontainer", "ai-security", "zero-trust"]
+categories = ["os::windows-apis", "command-line-utilities", "gui"]
+
+[workspace.dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+colored = "2.1"
+comfy-table = "7.1"
+ctrlc = "3.4"
+dirs = "5.0"
+eframe = "0.31"
+egui = "0.31"
+egui_plot = "0.31"
+notify = "7.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
+walkdir = "2.5"
+winresource = "0.1"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Isolation",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+opt-level = 3

@@ -1,0 +1,14 @@
+[package]
+name = "azez-firewall"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AppContainer-SID-scoped network isolation, AI API allowlist firewall rules, and PID-mapped TCP telemetry for AzezDefender."
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+windows.workspace = true

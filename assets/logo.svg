@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141821"/>
+      <stop offset="100%" stop-color="#090B10"/>
+    </linearGradient>
+    <linearGradient id="redTri" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#DC2626"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)" stroke="#232B3A" stroke-width="4"/>
+  <!-- Sharp geometric A legs (matching user emblem) -->
+  <polygon points="128,36 208,214 168,214 128,118 88,214 48,214" fill="#F8FAFC"/>
+  <!-- Crimson inner triangle -->
+  <polygon points="128,124 156,184 100,184" fill="url(#redTri)"/>
+</svg>

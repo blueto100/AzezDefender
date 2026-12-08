@@ -1,0 +1,20 @@
+name = "codex"
+description = "OpenAI Codex CLI in Shadow Copy-on-Write mode with OpenAI API allowlist, Node/Git/Python toolchains, and honeypot tripwires."
+default_command = "codex"
+default_args = []
+shadow_mode = true
+network_mode = "allowlist"
+allowlist_domains = [
+    "api.openai.com",
+    "openai.com",
+    "github.com",
+    "registry.npmjs.org",
+    "pypi.org",
+]
+toolchains = ["node", "git", "python"]
+max_ram_mb = 4096
+cpu_rate_percent = 85
+prohibit_dynamic_code = false
+block_child_processes = false
+honeypot_enabled = true
+honeypot_auto_kill = false

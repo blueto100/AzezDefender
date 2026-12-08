@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: blueto100.AzezDefender
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: blueto100
+PublisherUrl: https://github.com/blueto100
+PublisherSupportUrl: https://github.com/blueto100/AzezDefender/issues
+PackageName: AzezDefender
+PackageUrl: https://github.com/blueto100/AzezDefender
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/blueto100/AzezDefender/blob/main/LICENSE-MIT
+ShortDescription: SOTA Native Windows AI Agent Sandbox using Win32 AppContainer isolation, crash-safe DACL rollback, Copy-on-Write Time Machine, and active honeypot defense.
+Tags:
+  - sandbox
+  - security
+  - ai-agents
+  - appcontainer
+  - zero-trust
+  - windows
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

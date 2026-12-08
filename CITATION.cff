@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "AzezDefender: Native Windows Zero-Trust AI Agent Sandbox"
+message: "If you use AzezDefender in security research, benchmarks, or production tooling, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: Omar
+    family-names: Kamal
+    alias: blueto100
+repository-code: "https://github.com/blueto100/AzezDefender"
+url: "https://github.com/blueto100/AzezDefender"
+license: "MIT OR Apache-2.0"
+version: "0.1.0"
+date-released: "2026-12-07"
+keywords:
+  - windows-security
+  - appcontainer
+  - sandbox
+  - ai-agent-security
+  - zero-trust
+  - rust

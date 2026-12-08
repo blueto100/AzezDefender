@@ -1,0 +1,19 @@
+name = "claude-code"
+description = "Anthropic Claude Code CLI with Shadow CoW rollback, AI API allowlist, Node/Git/Python toolchains, 4GB RAM cap, and active honeypots."
+default_command = "claude"
+default_args = []
+shadow_mode = true
+network_mode = "allowlist"
+allowlist_domains = [
+    "api.anthropic.com",
+    "anthropic.com",
+    "github.com",
+    "registry.npmjs.org",
+]
+toolchains = ["node", "git", "python"]
+max_ram_mb = 4096
+cpu_rate_percent = 85
+prohibit_dynamic_code = false
+block_child_processes = false
+honeypot_enabled = true
+honeypot_auto_kill = false
