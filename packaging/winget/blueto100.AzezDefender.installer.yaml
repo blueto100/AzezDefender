@@ -20,6 +20,6 @@ ReleaseDate: 2026-12-09
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/blueto100/AzezDefender/releases/download/v0.1.2/AzezDefender-x86_64-pc-windows-msvc.zip
-    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+    InstallerSha256: 2208C461113A4EC977879607B7D8BF3B9ABCA8C9A7FB1E49F49677142717DEC2
 ManifestType: installer
 ManifestVersion: 1.6.0
