@@ -1,0 +1,4 @@
+/install.ps1 https://github.com/blueto100/AzezDefender/releases/latest/download/install.ps1 302
+/download https://github.com/blueto100/AzezDefender/releases/latest/download/AzezDefender-x86_64-pc-windows-msvc.zip 302
+/sha256 https://github.com/blueto100/AzezDefender/releases/latest/download/SHA256SUMS.txt 302
+/github https://github.com/blueto100/AzezDefender 302

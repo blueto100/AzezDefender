@@ -80,7 +80,11 @@ enum Commands {
         action: InstanceAction,
     },
     /// 1-command zero-UAC setup: creates `azez.exe` alias, adds to user PATH, and installs Explorer right-click menu.
-    Init,
+    Init {
+        /// Suppress verbose output (used by automated installers).
+        #[arg(long, short = 'q')]
+        quiet: bool,
+    },
     /// Download and install the latest verified AzezDefender release from GitHub.
     Update,
     /// Cleanly remove AzezDefender PATH entry, Explorer context menus, burn silos, and ACL journal.
@@ -446,7 +450,7 @@ fn main() -> Result<()> {
         Commands::Clone(args) => cmd_clone(args),
         Commands::Fleet { action } => cmd_fleet(action),
         Commands::Instance { action } => cmd_instance(action),
-        Commands::Init => cmd_init(),
+        Commands::Init { quiet } => cmd_init(quiet),
         Commands::Update => cmd_update(),
         Commands::Uninstall => cmd_uninstall(),
         Commands::Shortcut { action } => cmd_shortcut(action),
@@ -843,7 +847,7 @@ fn cmd_clone(args: CloneArgs) -> Result<()> {
     Ok(())
 }
 
-fn cmd_init() -> Result<()> {
+fn cmd_init(quiet: bool) -> Result<()> {
     let exe = std::env::current_exe().context("Cannot determine azz.exe path")?;
     let bin_dir = exe
         .parent()
@@ -859,37 +863,43 @@ fn cmd_init() -> Result<()> {
         && !alias_path.exists()
     {
         let _ = std::fs::copy(&exe, &alias_path);
-        println!(
-            "{} Created `azez.exe` compatibility alias in `{}`.",
-            "[ALIAS]".green().bold(),
-            bin_dir.display()
-        );
+        if !quiet {
+            println!(
+                "{} Created `azez.exe` compatibility alias in `{}`.",
+                "[ALIAS]".green().bold(),
+                bin_dir.display()
+            );
+        }
     }
 
     let added = add_to_user_path(bin_dir)?;
-    if added {
-        println!(
-            "{} Added `{}` to user PATH (HKCU\\Environment — zero UAC required).",
-            "[PATH]".green().bold(),
-            bin_dir.display()
-        );
-    } else {
-        println!(
-            "{} `{}` is already in user PATH.",
-            "[PATH]".cyan().bold(),
-            bin_dir.display()
-        );
+    if !quiet {
+        if added {
+            println!(
+                "{} Added `{}` to user PATH (HKCU\\Environment — zero UAC required).",
+                "[PATH]".green().bold(),
+                bin_dir.display()
+            );
+        } else {
+            println!(
+                "{} `{}` is already in user PATH.",
+                "[PATH]".cyan().bold(),
+                bin_dir.display()
+            );
+        }
     }
 
     install_context_menu(&exe)?;
-    println!(
-        "{} Installed top-level Windows Explorer Right-Click 'Run Isolated' menu (zero UAC).",
-        "[EXPLORER]".green().bold()
-    );
-    println!(
-        "\n{} Setup complete. Open a new terminal and run `azz claude`, `azz @work claude`, or `azz box --burn .`.",
-        "[READY]".green().bold()
-    );
+    if !quiet {
+        println!(
+            "{} Installed top-level Windows Explorer Right-Click 'Open Isolated in AzezDefender' menu (zero UAC).",
+            "[EXPLORER]".green().bold()
+        );
+        println!(
+            "\n{} Setup complete. Open a new terminal and run `azz claude`, `azz '@work' claude`, or `azz ui`.",
+            "[READY]".green().bold()
+        );
+    }
     Ok(())
 }
 

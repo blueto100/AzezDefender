@@ -1,6 +1,6 @@
 # AzezDefender Zero-Admin Windows Installer
 # Usage:
-#   irm https://azezify.com | iex
+#   irm https://defender.azezify.com/install.ps1 | iex
 #   irm https://github.com/blueto100/AzezDefender/releases/latest/download/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +25,7 @@ try {
     Invoke-WebRequest -Uri "$BaseUrl/$ZipName" -OutFile $ZipPath -UseBasicParsing
     Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $SumsPath -UseBasicParsing
 
-    # Strict SHA-256 verification before extracting anything
+    # Cryptographically verify SHA-256 BEFORE extracting anything
     $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match [regex]::Escape($ZipName) } | Select-Object -First 1
     if (-not $ExpectedLine) {
         throw "SHA256SUMS.txt does not contain an entry for $ZipName. Aborting installation."
@@ -44,7 +44,10 @@ try {
     foreach ($file in @("azz.exe", "azez-ui.exe", "azez_shellext.dll", "AppxManifest.xml", "logo.png")) {
         $src = Join-Path $ExtractDir $file
         if (Test-Path $src) {
-            Copy-Item -Path $src -Destination (Join-Path $BinDir $file) -Force
+            $dst = Join-Path $BinDir $file
+            Copy-Item -Path $src -Destination $dst -Force
+            # Remove Mark-of-the-Web ONLY after SHA-256 verification succeeded
+            Unblock-File -Path $dst -ErrorAction SilentlyContinue
         }
     }
 
@@ -53,6 +56,7 @@ try {
     $AzezExe = Join-Path $BinDir "azez.exe"
     if (Test-Path $AzzExe) {
         Copy-Item -Path $AzzExe -Destination $AzezExe -Force
+        Unblock-File -Path $AzezExe -ErrorAction SilentlyContinue
     }
 
     # Copy built-in profiles if present
@@ -81,10 +85,15 @@ try {
         $env:PATH = "$NormalizedBin;$env:PATH"
     }
 
+    # Register Windows Explorer right-click menu & Start Menu silently
+    if (Test-Path $AzzExe) {
+        & $AzzExe init --quiet
+    }
+
     Write-Host ""
     Write-Host "[azz] Installed successfully to $BinDir" -ForegroundColor Green
     Write-Host "      Try: azz --version --verbose"
-    Write-Host "      Try: azz init"
+    Write-Host "      Try: azz ui"
     Write-Host "      Try: azz test"
 }
 finally {

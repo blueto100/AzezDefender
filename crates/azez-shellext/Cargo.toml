@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Windows 11 top-level File Explorer IExplorerCommand COM shell extension for AzezDefender."
+build = "../../build.rs"
 
 [lib]
 name = "azez_shellext"
@@ -12,3 +13,6 @@ crate-type = ["cdylib"]
 [dependencies]
 windows = { workspace = true, features = ["implement"] }
 windows-core = "0.58"
+
+[build-dependencies]
+winresource.workspace = true

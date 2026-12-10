@@ -483,7 +483,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "azez-cli"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "azez-core",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "azez-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "azez-firewall",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "azez-firewall"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "azez-gui"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "azez-core",
@@ -554,10 +554,11 @@ dependencies = [
 
 [[package]]
 name = "azez-shellext"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "windows",
  "windows-core 0.58.0",
+ "winresource",
 ]
 
 [[package]]
