@@ -1613,9 +1613,16 @@ impl AzezApp {
                                     },
                                 );
                             });
-                            ui.add(egui::ProgressBar::new(frac).desired_height(10.0).text(
-                                format!("RAM: {:.0} MB / {} MB", used, item.config.max_ram_mb),
-                            ));
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::ProgressBar::new(frac).desired_height(20.0).text(
+                                    RichText::new(format!(
+                                        "RAM: {:.0} MB / {} MB",
+                                        used, item.config.max_ram_mb
+                                    ))
+                                    .size(11.5),
+                                ),
+                            );
                         });
                     ui.add_space(6.0);
                 }
