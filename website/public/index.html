@@ -65,32 +65,9 @@
     .material-symbols-outlined {
       font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
     }
-    .marquee-container {
-      overflow: hidden;
-      width: 100%;
-      display: flex;
-    }
-    .marquee-track {
-      display: flex;
-      width: max-content;
-      flex-shrink: 0;
-      will-change: transform;
-      animation: marquee 22s linear infinite;
-    }
-    .marquee-group {
-      display: flex;
-      align-items: center;
-      gap: 2.5rem;
-      padding-right: 2.5rem;
-      flex-shrink: 0;
-    }
-    @keyframes marquee {
-      0% { transform: translate3d(0, 0, 0); }
-      100% { transform: translate3d(-50%, 0, 0); }
-    }
   </style>
 </head>
-<body class="text-on-background pb-12" id="top">
+<body class="text-on-background" id="top">
   <!-- TopNavBar -->
   <header class="w-full top-0 sticky z-50 bg-background border-b border-on-surface">
     <div class="max-w-[1280px] mx-auto flex justify-between items-center px-margin-mobile md:px-margin-desktop py-base">
@@ -369,36 +346,6 @@
       </nav>
     </div>
   </footer>
-
-  <!-- Bottom Scrolling Marquee -->
-  <div class="fixed bottom-0 left-0 w-full z-40 bg-black text-white py-2 border-t border-black font-mono text-[11px] font-bold uppercase tracking-[0.22em] overflow-hidden">
-    <div class="marquee-container">
-      <div class="marquee-track">
-        <div class="marquee-group">
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        </div>
-        <div class="marquee-group" aria-hidden="true">
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <script>
     const CMDS = {
