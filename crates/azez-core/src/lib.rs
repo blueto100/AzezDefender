@@ -44,7 +44,7 @@ pub use config::{
 pub use cow::{CowDiff, CowStage, MergeSummary};
 pub use dacl::{cleanup_stale_acls, journal_path, pending_journal_count, CleanupReport};
 pub use detonate::{DetonateConfig, DetonationReport, DetonationSession, DroppedFileInfo};
-pub use dwm_border::{apply_border_color_to_pids, BorderColor};
+pub use dwm_border::{apply_border_color_to_pids, decorate_sandbox_windows, BorderColor};
 pub use error::{AzezError, Result};
 pub use fleet::{
     detect_host_hardware, fleet_state_path, load_fleet_state, query_dxgi_gpu_vram,

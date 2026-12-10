@@ -9,7 +9,7 @@ use crate::clone::is_chromium_or_electron_app;
 use crate::config::{SandboxConfig, TargetScope};
 use crate::cow::{CowDiff, CowStage, MergeSummary};
 use crate::dacl::DaclGuard;
-use crate::dwm_border::{apply_border_color_to_pids, BorderColor};
+use crate::dwm_border::{apply_border_color_to_pids, decorate_sandbox_windows, BorderColor};
 use crate::error::{AzezError, Result};
 use crate::honeypot::HoneypotMonitor;
 use crate::job::{JobTelemetry, SandboxJob};
@@ -422,18 +422,20 @@ impl SandboxSession {
         self.firewall_guard.status()
     }
 
-    /// Applies the configured Windows 11 DWM border color (if any) to all visible top-level
-    /// windows owned by processes inside this sandbox Job Object.
+    /// Applies Windows 11 DWM border color, separate unmerged Windows Taskbar AppUserModelID,
+    /// and `| <Title> |` sandbox title framing to all visible top-level windows in this Job Object.
     pub fn apply_dwm_borders(&self) -> usize {
-        let Some(color) = self.config.border_color else {
-            return 0;
-        };
         let pids = self
             .job
             .lock()
             .map(|j| j.query_telemetry().active_pids)
             .unwrap_or_default();
-        apply_border_color_to_pids(&pids, color)
+        decorate_sandbox_windows(
+            &pids,
+            self.config.border_color,
+            Some(&self.session_id),
+            true,
+        )
     }
 
     /// Dynamically updates this running sandbox's RAM and CPU hard caps in real time.

@@ -237,8 +237,13 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         }
     }
 
-    let full_sandbox =
-        cfg.restrict_to_single_folder || cfg.isolation_mode == CloneIsolationMode::FullSandbox;
+    // Un-packaged Electron / Chromium GUI apps (`Freebuff.exe`, `Discord.exe`, `Code.exe`, `msedge.exe`, etc.)
+    // fail `user32.dll` / GPU / Mojo initialization inside a bare AppContainer (`0xC0000142`), so we
+    // automatically use GUI Isolation (isolated VFS + `--user-data-dir` + Job Object CPU/RAM caps +
+    // Device Persona + separate Taskbar AppUserModelID + `| Title |` framing) for Chromium/Electron apps,
+    // while CLI / non-Electron targets get full AppContainer + NTFS DACL single-folder confinement.
+    let full_sandbox = !is_chromium
+        && (cfg.restrict_to_single_folder || cfg.isolation_mode == CloneIsolationMode::FullSandbox);
 
     if cfg.restrict_to_single_folder && shared_work_dir.is_none() {
         return Err(AzezError::Config(
