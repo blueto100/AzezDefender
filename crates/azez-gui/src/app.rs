@@ -213,16 +213,17 @@ pub struct AzezApp {
     allow_location: bool,
     allow_localhost_loopback: bool,
 
-    // Explorer Integration / Self-Test / About Modal / Theme
+    // Explorer Integration / Self-Test / About Modal / Theme / Mode
     context_menu_installed: bool,
     selftest_report: Option<SelfTestReport>,
     status_banner: Option<(String, Color32)>,
     show_about: bool,
     ui_theme: UiTheme,
+    cloner_only: bool,
 }
 
 impl AzezApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, cloner_only: bool) -> Self {
         let ui_theme = theme::load_saved_theme();
         theme::install_windows_fonts(&cc.egui_ctx);
         theme::apply_theme(&cc.egui_ctx, ui_theme);
@@ -281,7 +282,11 @@ impl AzezApp {
         let initial_persona = DevicePersona::generate_random(GeoRegion::AutoRandom, None, 50);
 
         Self {
-            view: ActiveView::QuickLaunch,
+            view: if cloner_only {
+                ActiveView::Instances
+            } else {
+                ActiveView::QuickLaunch
+            },
             logo_tex,
             window_visible: true,
             initial_focus_sent: false,
@@ -340,6 +345,7 @@ impl AzezApp {
             status_banner,
             show_about: false,
             ui_theme,
+            cloner_only,
         }
     }
 
@@ -905,10 +911,14 @@ impl eframe::App for AzezApp {
                     }
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("AzezDefender")
-                            .size(15.0)
-                            .strong()
-                            .color(text_primary()),
+                        RichText::new(if self.cloner_only {
+                            "AzezDefender Cloner"
+                        } else {
+                            "AzezDefender"
+                        })
+                        .size(15.0)
+                        .strong()
+                        .color(text_primary()),
                     );
                     ui.add_space(10.0);
 
@@ -1001,41 +1011,60 @@ impl eframe::App for AzezApp {
                             theme::apply_theme(ctx, chosen_theme);
                             theme::save_theme(chosen_theme);
                         }
+                        if self.cloner_only {
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Full UI").size(11.0).color(text_secondary()),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::new(1.0, border_hairline()))
+                                    .min_size(Vec2::new(56.0, 24.0)),
+                                )
+                                .on_hover_text("Switch to full AzezDefender dashboard")
+                                .clicked()
+                            {
+                                self.cloner_only = false;
+                            }
+                        }
                     });
                 });
             });
 
-        // 2. Clean Left Navigation Rail (4 focused views)
-        egui::SidePanel::left("azez_left_nav")
-            .exact_width(180.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(bg_sidebar())
-                    .stroke(Stroke::new(1.0, border_hairline()))
-                    .inner_margin(egui::Margin::same(12)),
-            )
-            .show(ctx, |ui| {
-                ui.add_space(6.0);
-                nav_item(ui, &mut self.view, ActiveView::QuickLaunch, "Quick Launch");
-                nav_item(
-                    ui,
-                    &mut self.view,
-                    ActiveView::Telemetry,
-                    "Performance & Split",
-                );
-                nav_item(
-                    ui,
-                    &mut self.view,
-                    ActiveView::AuditFeed,
-                    "Activity & Security",
-                );
-                nav_item(
-                    ui,
-                    &mut self.view,
-                    ActiveView::Instances,
-                    "Instances & Clones",
-                );
-            });
+        // 2. Clean Left Navigation Rail (hidden in compact `--cloner-only` mini mode)
+        if !self.cloner_only {
+            egui::SidePanel::left("azez_left_nav")
+                .exact_width(180.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(bg_sidebar())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .inner_margin(egui::Margin::same(12)),
+                )
+                .show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    nav_item(ui, &mut self.view, ActiveView::QuickLaunch, "Quick Launch");
+                    nav_item(
+                        ui,
+                        &mut self.view,
+                        ActiveView::Telemetry,
+                        "Performance & Split",
+                    );
+                    nav_item(
+                        ui,
+                        &mut self.view,
+                        ActiveView::AuditFeed,
+                        "Activity & Security",
+                    );
+                    nav_item(
+                        ui,
+                        &mut self.view,
+                        ActiveView::Instances,
+                        "Instances & Clones",
+                    );
+                });
+        }
 
         // 3. Connected Right-Hand Live Monitor & Controls Sidebar (RAM, CPU, Freeze/Kill, Limits!)
         egui::SidePanel::right("azez_live_monitor")

@@ -463,15 +463,28 @@ fn main() -> Result<()> {
 }
 
 fn cmd_ui() -> Result<()> {
+    cmd_ui_with_args(&[])
+}
+
+fn cmd_ui_with_args(extra_args: &[&str]) -> Result<()> {
     let exe = std::env::current_exe().context("Cannot determine azz.exe path")?;
     let ui_exe = exe.with_file_name("azez-ui.exe");
     if !ui_exe.exists() {
         bail!("azez-ui.exe not found next to {}", exe.display());
     }
     std::process::Command::new(&ui_exe)
+        .args(extra_args)
         .spawn()
         .with_context(|| format!("Failed to launch {}", ui_exe.display()))?;
-    eprintln!("[azz] launched {}", ui_exe.display());
+    if extra_args.is_empty() {
+        eprintln!("[azz] launched {}", ui_exe.display());
+    } else {
+        eprintln!(
+            "[azz] launched {} {}",
+            ui_exe.display(),
+            extra_args.join(" ")
+        );
+    }
     Ok(())
 }
 
@@ -725,6 +738,17 @@ fn cmd_detonate(args: DetonateArgs) -> Result<()> {
 }
 
 fn cmd_clone(args: CloneArgs) -> Result<()> {
+    if args.app_flag.is_none()
+        && args.instance_pos.is_none()
+        && args
+            .app_pos
+            .as_deref()
+            .and_then(|p| p.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("ui"))
+    {
+        return cmd_ui_with_args(&["--cloner-only"]);
+    }
+
     let app_path = args
         .app_pos
         .or(args.app_flag)

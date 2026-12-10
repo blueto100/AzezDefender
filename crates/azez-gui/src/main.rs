@@ -19,10 +19,17 @@ fn main() -> eframe::Result<()> {
         )
         .init();
 
+    let cloner_only = std::env::args().any(|a| a == "--cloner-only" || a == "--mini-cloner");
+    let (title, init_size, min_size) = if cloner_only {
+        ("AzezDefender Cloner", [920.0, 680.0], [720.0, 500.0])
+    } else {
+        ("AzezDefender", [1180.0, 740.0], [840.0, 560.0])
+    };
+
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("AzezDefender")
-        .with_inner_size([1180.0, 740.0])
-        .with_min_inner_size([840.0, 560.0])
+        .with_title(title)
+        .with_inner_size(init_size)
+        .with_min_inner_size(min_size)
         .with_resizable(true)
         .with_decorations(false) // Borderless — no native Windows titlebar or controls
         .with_visible(true)
@@ -39,8 +46,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "AzezDefender",
+        title,
         native_options,
-        Box::new(|cc| Ok(Box::new(AzezApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(AzezApp::new(cc, cloner_only)))),
     )
 }
