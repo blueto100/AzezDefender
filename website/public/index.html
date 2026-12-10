@@ -67,16 +67,26 @@
     }
     .marquee-container {
       overflow: hidden;
-      white-space: nowrap;
       width: 100%;
+      display: flex;
     }
-    .marquee-content {
-      display: inline-block;
-      animation: marquee 28s linear infinite;
+    .marquee-track {
+      display: flex;
+      width: max-content;
+      flex-shrink: 0;
+      will-change: transform;
+      animation: marquee 22s linear infinite;
+    }
+    .marquee-group {
+      display: flex;
+      align-items: center;
+      gap: 2.5rem;
+      padding-right: 2.5rem;
+      flex-shrink: 0;
     }
     @keyframes marquee {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-50%); }
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
     }
   </style>
 </head>
@@ -350,11 +360,12 @@
         </div>
         <p class="text-xs text-secondary">Created by Omar Kamal (<a href="https://github.com/blueto100" class="text-primary font-semibold hover:underline">@blueto100</a>) · Dual-licensed MIT OR Apache-2.0</p>
       </div>
-      <nav class="flex gap-8 text-xs font-medium">
+      <nav class="flex flex-wrap gap-8 text-xs font-medium items-center">
         <a class="text-secondary hover:text-primary transition-colors" href="https://azezify.com">azezify.com</a>
         <a class="text-secondary hover:text-primary transition-colors" href="/github">GitHub</a>
         <a class="text-secondary hover:text-primary transition-colors" href="#verify">Verification</a>
         <a class="text-secondary hover:text-primary transition-colors" href="https://github.com/blueto100/AzezDefender/blob/main/SECURITY.md">Security</a>
+        <a class="text-secondary hover:text-primary transition-colors font-mono" href="mailto:omarkafeelkamal@gmail.com">omarkafeelkamal@gmail.com</a>
       </nav>
     </div>
   </footer>
@@ -362,31 +373,29 @@
   <!-- Bottom Scrolling Marquee -->
   <div class="fixed bottom-0 left-0 w-full z-40 bg-black text-white py-2 border-t border-black font-mono text-[11px] font-bold uppercase tracking-[0.22em] overflow-hidden">
     <div class="marquee-container">
-      <div class="marquee-content flex items-center gap-10">
-        <span>FAST</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>SECURE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>STABLE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>FAST</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>SECURE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>STABLE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>FAST</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>SECURE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>STABLE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>FAST</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>SECURE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
-        <span>STABLE</span>
-        <span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+      <div class="marquee-track">
+        <div class="marquee-group">
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+        </div>
+        <div class="marquee-group" aria-hidden="true">
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>FAST</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>SECURE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+          <span>STABLE</span><span class="w-2 h-2 bg-primary-container transform rotate-45 inline-block"></span>
+        </div>
       </div>
     </div>
   </div>
