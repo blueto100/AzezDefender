@@ -1,310 +1,363 @@
 <!DOCTYPE html>
-<html lang="en">
+<html class="light" lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AzezDefender (azz) — Zero-Overhead Native Windows Containment</title>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <title>AzezDefender (azz) | Azezify Ecosystem</title>
   <meta name="description" content="Zero-overhead native Windows containment for AI agents, untrusted binaries, and multi-account fleets. Works on Windows 10 & 11 Home and Pro with zero VMs and zero drivers." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#b90014",
+            "primary-container": "#e31b23",
+            "on-primary": "#ffffff",
+            "on-primary-container": "#fff9f8",
+            "secondary": "#5d5f5f",
+            "secondary-container": "#dcdddd",
+            "surface": "#fff8f7",
+            "surface-container-low": "#fff0ee",
+            "surface-container": "#ffe9e6",
+            "background": "#fff8f7",
+            "on-background": "#291715",
+            "on-surface": "#291715",
+            "on-surface-variant": "#5d3f3c",
+            "outline": "#926e6b",
+            "outline-variant": "#e7bdb8"
+          },
+          spacing: {
+            "margin-desktop": "64px",
+            "gutter": "24px",
+            "margin-mobile": "20px",
+            "base": "8px"
+          },
+          fontFamily: {
+            "display": ["Montserrat", "sans-serif"],
+            "sans": ["Montserrat", "sans-serif"],
+            "mono": ["JetBrains Mono", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
   <style>
-    :root {
-      --bg: #0B0F17;
-      --surface: #111722;
-      --surface-hover: #172030;
-      --border: #1E293B;
-      --text: #F8FAFC;
-      --muted: #94A3B8;
-      --emerald: #10B981;
-      --emerald-bg: rgba(16, 185, 129, 0.12);
-      --crimson: #EF4444;
-      --cyan: #38BDF8;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(circle at 50% -10%, rgba(16,185,129,0.10), transparent 45%), var(--bg);
-      color: var(--text);
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
+      background-color: #fff8f7;
+      background-image: radial-gradient(#F2F2F2 1px, transparent 1px);
+      background-size: 32px 32px;
+      font-family: 'Montserrat', sans-serif;
     }
-    code, pre, .mono { font-family: 'JetBrains Mono', monospace; }
-    a { color: var(--cyan); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
-
-    /* Nav */
-    header {
-      border-bottom: 1px solid var(--border);
-      background: rgba(11, 15, 23, 0.85);
-      backdrop-filter: blur(12px);
-      position: sticky; top: 0; z-index: 50;
+    .hard-shadow {
+      box-shadow: 4px 4px 0px 0px rgba(0, 0, 0, 0.12);
     }
-    .nav {
-      display: flex; align-items: center; justify-content: space-between; height: 64px;
+    .hard-shadow-hover {
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: var(--text); }
-    .brand svg { width: 28px; height: 28px; }
-    .nav-links { display: flex; gap: 20px; align-items: center; font-size: 14px; }
-    .nav-links a { color: var(--muted); }
-    .nav-links a:hover { color: var(--text); text-decoration: none; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
-      background: var(--emerald-bg); color: var(--emerald); border: 1px solid rgba(16,185,129,0.3);
+    .hard-shadow-hover:hover {
+      box-shadow: 8px 8px 0px 0px rgba(0, 0, 0, 0.16);
+      transform: translate(-2px, -2px);
     }
-
-    /* Hero */
-    .hero { padding: 72px 0 56px; text-align: center; }
-    .hero h1 { font-size: clamp(34px, 5vw, 54px); font-weight: 800; letter-spacing: -0.03em; margin: 18px 0 14px; }
-    .hero h1 span { color: var(--emerald); }
-    .hero p { max-width: 720px; margin: 0 auto 30px; color: var(--muted); font-size: 18px; }
-
-    /* Install Box */
-    .install-card {
-      max-width: 680px; margin: 0 auto 24px;
-      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-      text-align: left;
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
     }
-    .tabs { display: flex; border-bottom: 1px solid var(--border); background: #0E131E; }
-    .tab-btn {
-      flex: 1; padding: 11px 16px; background: transparent; border: none; color: var(--muted);
-      font-weight: 600; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent;
+    .marquee-container {
+      overflow: hidden;
+      white-space: nowrap;
+      width: 100%;
     }
-    .tab-btn.active { color: var(--text); border-bottom-color: var(--emerald); background: var(--surface); }
-    .cmd-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 16px 18px;
+    .marquee-content {
+      display: inline-block;
+      animation: marquee 28s linear infinite;
     }
-    .cmd-text { font-size: 14px; color: #E2E8F0; overflow-x: auto; white-space: nowrap; }
-    .copy-btn {
-      background: var(--surface-hover); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; flex-shrink: 0;
-    }
-    .copy-btn:hover { border-color: var(--emerald); color: var(--emerald); }
-
-    .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 20px; }
-    .btn-primary {
-      display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 8px;
-      background: var(--emerald); color: #052e16; font-weight: 700; font-size: 14px;
-    }
-    .btn-primary:hover { filter: brightness(1.08); text-decoration: none; }
-    .btn-secondary {
-      display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 8px;
-      background: var(--surface); color: var(--text); border: 1px solid var(--border); font-weight: 600; font-size: 14px;
-    }
-    .btn-secondary:hover { border-color: var(--cyan); text-decoration: none; }
-
-    /* Terminal Showcase */
-    .terminal {
-      margin: 40px auto 0; max-width: 820px; text-align: left;
-      background: #070A10; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
-    }
-    .term-bar {
-      padding: 10px 14px; background: #0E131E; border-bottom: 1px solid var(--border);
-      display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
-    }
-    .dot { width: 10px; height: 10px; border-radius: 50%; }
-    .term-body { padding: 18px 20px; font-size: 13px; color: #CBD5E1; overflow-x: auto; }
-    .t-prompt { color: var(--emerald); }
-    .t-comment { color: #64748B; }
-    .t-ok { color: var(--emerald); }
-    .t-cyan { color: var(--cyan); }
-
-    /* Sections */
-    section { padding: 56px 0; }
-    .section-title { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 10px; }
-    .section-sub { color: var(--muted); margin-bottom: 28px; font-size: 15px; }
-
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px;
-    }
-    .card h3 { font-size: 16px; margin-bottom: 8px; color: var(--text); }
-    .card p { font-size: 14px; color: var(--muted); }
-    .card .tag { display: inline-block; font-size: 11px; color: var(--emerald); margin-bottom: 8px; font-weight: 600; }
-
-    /* Comparison Table */
-    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    th, td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: center; }
-    th:first-child, td:first-child { text-align: left; font-weight: 600; }
-    th { background: #0E131E; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
-    td.hl, th.hl { background: rgba(16, 185, 129, 0.08); color: var(--text); font-weight: 600; }
-    tr:last-child td { border-bottom: none; }
-
-    footer {
-      border-top: 1px solid var(--border); padding: 36px 0; color: var(--muted); font-size: 13px;
-      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    @keyframes marquee {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
     }
   </style>
 </head>
-<body>
-  <header>
-    <div class="container nav">
-      <div class="brand">
-        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M32 6L6 58H18L32 30L46 58H58L32 6Z" fill="#F8FAFC"/>
-          <path d="M32 36L23 54H41L32 36Z" fill="#EF4444"/>
-        </svg>
-        AzezDefender
+<body class="text-on-background pb-12" id="top">
+  <!-- TopNavBar -->
+  <header class="w-full top-0 sticky z-50 bg-background border-b border-on-surface">
+    <div class="max-w-[1280px] mx-auto flex justify-between items-center px-margin-mobile md:px-margin-desktop py-base">
+      <div class="flex items-center gap-3">
+        <a href="https://azezify.com" class="flex items-center gap-3 group">
+          <svg class="h-8 w-8 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M50 10L90 90H70L50 45L30 90H10L50 10Z" fill="currentColor" />
+            <path d="M50 45L60 68H40L50 45Z" fill="#e31b23" />
+          </svg>
+          <span class="font-display font-bold text-xl text-primary uppercase tracking-tighter">azezify</span>
+        </a>
+        <span class="text-on-surface opacity-30 font-mono">/</span>
+        <span class="font-mono text-sm font-bold uppercase tracking-wider text-black">defender</span>
       </div>
-      <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#compare">Compare</a>
-        <a href="/sha256">SHA-256</a>
-        <a href="/github" target="_blank" rel="noopener">GitHub</a>
-        <span class="pill">v0.1.2 · Win 10/11 Home &amp; Pro</span>
-      </div>
+      <nav class="hidden md:flex gap-8 items-center">
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="https://azezify.com">Ecosystem</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#features">Features</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#compare">Compare</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="/sha256">SHA-256</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="/github" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a href="/download" class="bg-primary-container text-on-primary-container font-bold text-xs md:text-sm uppercase tracking-wider px-5 py-3 hover:bg-black transition-colors">
+        Download v0.1.2
+      </a>
     </div>
   </header>
 
-  <main class="container">
-    <section class="hero">
-      <span class="pill">Zero VMs · Zero Kernel Drivers · Zero Admin/UAC</span>
-      <h1>AzezDefender (<span>azz</span>)</h1>
-      <p>Zero-overhead native Windows containment for AI agents, untrusted binaries, and multi-account fleets — enforced directly in the Windows NT kernel.</p>
+  <main>
+    <!-- Hero Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop pt-20 pb-24 flex flex-col items-center text-center">
+      <div class="inline-block bg-primary text-white font-bold text-xs px-4 py-1.5 mb-8 tracking-widest uppercase">
+        Zero VMs · Zero Kernel Drivers · Win 10/11 Home &amp; Pro
+      </div>
+      <h1 class="font-display font-extrabold text-4xl md:text-6xl max-w-4xl mb-6 leading-tight tracking-tight uppercase">
+        Azez<span class="text-primary-container">Defender</span> (<span class="font-mono lowercase">azz</span>)
+      </h1>
+      <p class="text-base md:text-lg text-secondary max-w-2xl mb-10 leading-relaxed">
+        Zero-overhead native Windows containment for AI agents, untrusted binaries, and blind multi-account fleets — enforced directly in the Windows NT kernel.
+      </p>
 
-      <div class="install-card">
-        <div class="tabs">
-          <button class="tab-btn active" id="tab-winget" onclick="setTab('winget')">WinGet (Recommended)</button>
-          <button class="tab-btn" id="tab-ps" onclick="setTab('ps')">PowerShell 1-Liner (Instant)</button>
+      <!-- Install Command Card -->
+      <div class="w-full max-w-2xl bg-white border border-black hard-shadow text-left mb-8">
+        <div class="flex border-b border-black bg-[#F2F2F2]">
+          <button id="tab-winget" onclick="setTab('winget')" class="flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer">
+            WinGet (Recommended)
+          </button>
+          <button id="tab-ps" onclick="setTab('ps')" class="flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer">
+            PowerShell 1-Liner (Instant)
+          </button>
         </div>
-        <div class="cmd-row">
-          <code class="cmd-text mono" id="install-cmd">winget install azez</code>
-          <button class="copy-btn" id="copy-btn" onclick="copyCmd()">Copy</button>
+        <div class="flex items-center justify-between gap-4 p-4 md:p-5 bg-white">
+          <code id="install-cmd" class="font-mono text-sm md:text-base font-semibold text-black overflow-x-auto whitespace-nowrap">winget install azez</code>
+          <button id="copy-btn" onclick="copyCmd()" class="bg-black text-white px-4 py-2 font-bold text-xs uppercase tracking-widest hover:bg-primary-container transition-colors flex-shrink-0 cursor-pointer">
+            Copy
+          </button>
         </div>
       </div>
 
-      <div class="cta-row">
-        <a class="btn-primary" href="/download">Download Portable ZIP (v0.1.2 · SHA-256 Verified · Win 10/11 Home &amp; Pro)</a>
-        <a class="btn-secondary" href="/sha256">SHA256SUMS.txt</a>
-        <a class="btn-secondary" href="https://github.com/blueto100/AzezDefender/attestations" target="_blank" rel="noopener">GitHub Build Provenance</a>
+      <!-- Primary CTAs -->
+      <div class="flex flex-wrap justify-center gap-4 mb-16">
+        <a href="/download" class="bg-black text-white px-8 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hover:bg-primary-container transition-colors inline-flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px]">download</span>
+          Download Portable ZIP (v0.1.2 · SHA-256 Verified)
+        </a>
+        <a href="/sha256" class="bg-white text-black border border-black px-6 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center gap-2">
+          SHA256SUMS.txt
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/attestations" target="_blank" rel="noopener" class="bg-white text-black border border-black px-6 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center gap-2">
+          Build Provenance
+          <span class="material-symbols-outlined text-[16px]">verified</span>
+        </a>
       </div>
 
-      <div class="terminal">
-        <div class="term-bar">
-          <span class="dot" style="background:#EF4444"></span>
-          <span class="dot" style="background:#F59E0B"></span>
-          <span class="dot" style="background:#10B981"></span>
-          <span class="mono" style="margin-left:6px">PowerShell — AzezDefender v0.1.2</span>
+      <!-- Terminal Showcase -->
+      <div class="w-full max-w-4xl bg-black text-white border border-black hard-shadow text-left overflow-hidden">
+        <div class="flex items-center justify-between px-4 py-2.5 bg-[#18181B] border-b border-zinc-800 font-mono text-xs text-zinc-400">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 bg-primary-container inline-block"></span>
+            <span class="w-2.5 h-2.5 bg-zinc-500 inline-block"></span>
+            <span class="w-2.5 h-2.5 bg-zinc-700 inline-block"></span>
+            <span class="ml-2 uppercase tracking-wider">PowerShell — AzezDefender v0.1.2</span>
+          </div>
+          <span class="text-green-400 font-bold uppercase text-[10px]">AppContainer Active</span>
         </div>
-        <pre class="term-body mono"><span class="t-comment"># 1. Lock an AI coding agent strictly to the current folder (&lt;25ms cold start)</span>
-<span class="t-prompt">PS&gt;</span> azz claude
-<span class="t-cyan">[azz]</span> isolated pid=14820 startup=19ms net=AI Allowlist scope=.\my-repo
+        <pre class="p-5 md:p-6 font-mono text-xs md:text-sm leading-relaxed overflow-x-auto text-zinc-200"><span class="text-zinc-500"># 1. Lock an AI coding agent strictly to the current folder (&lt;25ms cold start)</span>
+<span class="text-primary-container font-bold">PS&gt;</span> azz claude
+<span class="text-zinc-400">[azz] isolated pid=14820 startup=19ms net=AI Allowlist scope=.\my-repo</span>
 
-<span class="t-comment"># 2. Shadow Copy-on-Write Time Machine (Diff + 1-Click Accept or Rollback)</span>
-<span class="t-prompt">PS&gt;</span> azz -s python refactor.py
+<span class="text-zinc-500"># 2. Shadow Copy-on-Write Time Machine (Diff + 1-Click Accept or Rollback)</span>
+<span class="text-primary-container font-bold">PS&gt;</span> azz -s python refactor.py
 
-<span class="t-comment"># 3. Launch mutually blind cloned accounts sharing one folder + separate proxies</span>
-<span class="t-prompt">PS&gt;</span> azz clone App.exe '@us' --shared-dir .\shared --proxy socks5://127.0.0.1:1081 --strict-egress
-<span class="t-prompt">PS&gt;</span> azz fleet split --reserve-cpu 30 --reserve-ram 8192M
+<span class="text-zinc-500"># 3. Launch mutually blind cloned accounts sharing one folder + separate proxies</span>
+<span class="text-primary-container font-bold">PS&gt;</span> azz clone App.exe '@us' --shared-dir .\shared --proxy socks5://127.0.0.1:1081 --strict-egress
+<span class="text-primary-container font-bold">PS&gt;</span> azz fleet split --reserve-cpu 30 --reserve-ram 8192M
 
-<span class="t-comment"># 4. Run the live 12-Attack Red-Team Kernel Self-Test</span>
-<span class="t-prompt">PS&gt;</span> azz test
-<span class="t-ok">[PASS] 12/12 Attacks Blocked in 618ms · Persistent State PASS · Auto-Burn 0 bytes retained</span></pre>
-      </div>
-    </section>
-
-    <section id="features">
-      <h2 class="section-title">Built for Real Windows Kernel Security</h2>
-      <p class="section-sub">Every feature uses documented Win32 NT kernel primitives — zero <code>.sys</code> drivers, zero Hyper-V VMs, 0% idle CPU/RAM.</p>
-      <div class="grid">
-        <div class="card">
-          <span class="tag mono">azz claude / azz agy / azz codex</span>
-          <h3>AI Agent Kernel Jail</h3>
-          <p>&lt;25ms Win32 AppContainer startup, surgical single-file &amp; single-folder NTFS DACL locks, atomic crash-safe <code>journal.json</code> rollback, and active Honeypot Tripwires that freeze prompt-injected agents.</p>
-        </div>
-        <div class="card">
-          <span class="tag mono">azz -s</span>
-          <h3>Shadow Copy-on-Write Time Machine</h3>
-          <p>Runs untrusted refactors against a staged copy with SHA-256 diffing and 1-click Accept or Rollback — your real files stay untouched until you approve.</p>
-        </div>
-        <div class="card">
-          <span class="tag mono">@instance vs. --burn</span>
-          <h3>Persistent Memory &amp; Auto-Burn</h3>
-          <p>Save isolated agent databases and app logins inside <code>@name</code> vaults, or detonate untrusted binaries in <code>azz detonate --burn</code> that shreds every byte to 0 on close.</p>
-        </div>
-        <div class="card">
-          <span class="tag mono">azz clone / azz fleet split</span>
-          <h3>Blind Multi-Account Fleet &amp; Splitter</h3>
-          <p>Run simultaneous isolated accounts with separate taskbar icons, <code>| Title |</code> framing, Win11 colored borders, blind shared R/W folders, per-instance proxy + kill-switch, and 1-click Host-Reserved CPU/RAM/GPU auto-splitting.</p>
-        </div>
-        <div class="card">
-          <span class="tag mono">IExplorerCommand + Sparse MSIX</span>
-          <h3>Top-Level Windows 11 Integration</h3>
-          <p>Native first-level Windows 11 right-click <strong>"Open Isolated in AzezDefender"</strong> menu, Settings-grade app picker, and 1-click Desktop shortcuts — zero Admin/UAC required.</p>
-        </div>
-        <div class="card">
-          <span class="tag mono">azz test</span>
-          <h3>Verifiable Red-Team Self-Test</h3>
-          <p>Proves 12/12 real attack vectors are blocked live inside an AppContainer on your own machine: SSH/AWS/Chrome vault reads, System32 writes, Registry Run keys, clipboard scraping, loopback hijacking, and more.</p>
-        </div>
+<span class="text-zinc-500"># 4. Run the live 12-Attack Red-Team Kernel Self-Test</span>
+<span class="text-primary-container font-bold">PS&gt;</span> azz test
+<span class="text-green-400 font-bold">[PASS] 12/12 Attacks Blocked · Persistent State PASS · Auto-Burn 0 bytes retained</span></pre>
       </div>
     </section>
 
-    <section id="compare">
-      <h2 class="section-title">How AzezDefender Compares</h2>
-      <p class="section-sub">Hard kernel isolation without multi-gigabyte VMs or legacy kernel-mode drivers.</p>
-      <div class="table-wrap">
-        <table>
+    <!-- Features Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-24 border-t border-on-surface" id="features">
+      <div class="flex justify-between items-end mb-14">
+        <div>
+          <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">Kernel Isolation Capabilities</h2>
+          <p class="text-sm md:text-base text-secondary">Documented Win32 NT primitives — zero .sys drivers, zero Hyper-V VMs, 0% idle tax.</p>
+        </div>
+        <div class="hidden md:block h-[1px] flex-grow mx-12 bg-on-surface opacity-20"></div>
+        <div class="font-bold text-sm text-primary font-mono">001 — 006</div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter">
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz claude / azz agy / azz codex</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">AI Agent Kernel Jail</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">&lt;25ms Win32 AppContainer startup, surgical single-file &amp; single-folder NTFS DACL locks, crash-safe <code class="font-mono text-xs bg-[#F2F2F2] px-1">journal.json</code> rollback, and active Honeypot Tripwires.</p>
+        </div>
+
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz -s</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Shadow Copy-on-Write</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Stages untrusted refactors against an isolated copy with SHA-256 diffing and 1-click Accept or Rollback — your real workspace stays untouched until approved.</p>
+        </div>
+
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">@instance vs. --burn</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Persistent Memory &amp; Auto-Burn</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Retain isolated agent vaults and app logins inside <code class="font-mono text-xs bg-[#F2F2F2] px-1">@name</code> silos, or detonate untrusted binaries with <code class="font-mono text-xs bg-[#F2F2F2] px-1">--burn</code> that shreds every byte to 0 on exit.</p>
+        </div>
+
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz clone / azz fleet split</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Blind Fleet &amp; Resource Splitter</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Run simultaneous isolated accounts with separate taskbar icons, <code class="font-mono text-xs bg-[#F2F2F2] px-1">| Title |</code> framing, Win11 colored borders, blind shared R/W folders, per-instance proxy + kill-switch, and Host-Reserved CPU/RAM/GPU auto-splitting.</p>
+        </div>
+
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">IExplorerCommand + Sparse MSIX</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Top-Level Win11 Integration</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Native first-level Windows 11 right-click <strong>"Open Isolated in AzezDefender"</strong> menu, Settings-grade app picker, and 1-click Desktop shortcuts — zero Admin/UAC required.</p>
+        </div>
+
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz test</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">12-Attack Red-Team Self-Test</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Proves 12/12 real attack vectors are blocked live inside an AppContainer on your own PC: SSH/AWS/Chrome vault reads, System32 writes, Run keys, clipboard scraping, and loopback hijacking.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Table Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-24 border-t border-on-surface" id="compare">
+      <div class="flex justify-between items-end mb-14">
+        <div>
+          <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">How AzezDefender Compares</h2>
+          <p class="text-sm md:text-base text-secondary">Hard kernel enforcement without multi-gigabyte VMs or legacy kernel drivers.</p>
+        </div>
+        <div class="hidden md:block h-[1px] flex-grow mx-12 bg-on-surface opacity-20"></div>
+        <div class="font-bold text-sm text-primary font-mono">BENCHMARK</div>
+      </div>
+
+      <div class="bg-white border border-black hard-shadow overflow-x-auto">
+        <table class="w-full border-collapse text-xs md:text-sm">
           <thead>
-            <tr>
-              <th>Capability</th>
-              <th>.agentignore</th>
-              <th>Docker / WSL2</th>
-              <th>Windows Sandbox</th>
-              <th>Sandboxie-Plus</th>
-              <th class="hl">AzezDefender (azz)</th>
+            <tr class="bg-black text-white uppercase font-mono text-[11px] tracking-wider">
+              <th class="p-4 text-left border-r border-zinc-800">Capability</th>
+              <th class="p-4 text-center border-r border-zinc-800">.agentignore</th>
+              <th class="p-4 text-center border-r border-zinc-800">Docker / WSL2</th>
+              <th class="p-4 text-center border-r border-zinc-800">Windows Sandbox</th>
+              <th class="p-4 text-center border-r border-zinc-800">Sandboxie-Plus</th>
+              <th class="p-4 text-center bg-primary-container text-white">AzezDefender (azz)</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody class="divide-y divide-black">
             <tr>
-              <td>Works on Windows Home</td>
-              <td>Yes</td><td>Slow (WSL2)</td><td>No (Pro only)</td><td>Yes</td>
-              <td class="hl">Yes (100% Native)</td>
+              <td class="p-4 font-bold">Works on Windows Home</td>
+              <td class="p-4 text-center text-secondary">Yes</td>
+              <td class="p-4 text-center text-secondary">Slow (WSL2)</td>
+              <td class="p-4 text-center text-secondary">No (Pro only)</td>
+              <td class="p-4 text-center text-secondary">Yes</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">Yes (100% Native)</td>
             </tr>
             <tr>
-              <td>Isolation Primitive</td>
-              <td>Text prompt</td><td>Linux VM</td><td>Hyper-V VM</td><td>.sys driver</td>
-              <td class="hl">Win32 AppContainer + Job</td>
+              <td class="p-4 font-bold">Isolation Primitive</td>
+              <td class="p-4 text-center text-secondary">Text prompt</td>
+              <td class="p-4 text-center text-secondary">Linux VM</td>
+              <td class="p-4 text-center text-secondary">Hyper-V VM</td>
+              <td class="p-4 text-center text-secondary">.sys driver</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">Win32 AppContainer + Job</td>
             </tr>
             <tr>
-              <td>Cold-Start Latency</td>
-              <td>0 ms</td><td>2,000–12,000 ms</td><td>4,000–10,000 ms</td><td>~150 ms</td>
-              <td class="hl">&lt; 25 ms</td>
+              <td class="p-4 font-bold">Cold-Start Latency</td>
+              <td class="p-4 text-center text-secondary">0 ms</td>
+              <td class="p-4 text-center text-secondary">2,000–12,000 ms</td>
+              <td class="p-4 text-center text-secondary">4,000–10,000 ms</td>
+              <td class="p-4 text-center text-secondary">~150 ms</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">&lt; 25 ms</td>
             </tr>
             <tr>
-              <td>Idle / Active RAM Tax</td>
-              <td>0 MB</td><td>1.5–4 GB</td><td>~2 GB</td><td>~40 MB + svc</td>
-              <td class="hl">0 MB idle / ~4 MB active</td>
+              <td class="p-4 font-bold">Idle / Active RAM Tax</td>
+              <td class="p-4 text-center text-secondary">0 MB</td>
+              <td class="p-4 text-center text-secondary">1.5–4 GB</td>
+              <td class="p-4 text-center text-secondary">~2 GB</td>
+              <td class="p-4 text-center text-secondary">~40 MB + svc</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">0 MB idle / ~4 MB active</td>
             </tr>
             <tr>
-              <td>Surgical Single-File Lock</td>
-              <td>No</td><td>Volume mounts</td><td>Folder only</td><td>Partial</td>
-              <td class="hl">Exact file + FILE_TRAVERSE</td>
+              <td class="p-4 font-bold">Surgical Single-File Lock</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">Volume mounts</td>
+              <td class="p-4 text-center text-secondary">Folder only</td>
+              <td class="p-4 text-center text-secondary">Partial</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">Exact file + FILE_TRAVERSE</td>
             </tr>
             <tr>
-              <td>Fleet CPU/RAM/GPU Auto-Split</td>
-              <td>No</td><td>Manual</td><td>No</td><td>No</td>
-              <td class="hl">Built-in Host Reserve + Split</td>
+              <td class="p-4 font-bold">Fleet CPU/RAM/GPU Auto-Split</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">Manual</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">Host Reserve + Auto-Split</td>
             </tr>
             <tr>
-              <td>Top-Level Win11 Right-Click</td>
-              <td>No</td><td>No</td><td>No</td><td>Classic menu</td>
-              <td class="hl">Native IExplorerCommand</td>
+              <td class="p-4 font-bold">Top-Level Win11 Right-Click</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">No</td>
+              <td class="p-4 text-center text-secondary">Classic menu</td>
+              <td class="p-4 text-center font-bold bg-[#fff0ee] text-primary">Native IExplorerCommand</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
-
-    <footer>
-      <div>AzezDefender v0.1.2 — Created by Omar Kamal (<a href="https://github.com/blueto100">@blueto100</a>) · Dual-licensed MIT OR Apache-2.0</div>
-      <div><a href="/github">Source Code</a> · <a href="/sha256">SHA-256 Checksums</a> · <a href="https://github.com/blueto100/AzezDefender/blob/main/SECURITY.md">Security Policy</a></div>
-    </footer>
   </main>
+
+  <!-- Footer -->
+  <footer class="w-full border-t border-on-surface bg-background">
+    <div class="max-w-[1280px] mx-auto flex flex-col md:flex-row justify-between items-center px-margin-mobile md:px-margin-desktop py-12 gap-8">
+      <div class="flex flex-col gap-3 items-center md:items-start">
+        <div class="flex items-center gap-2">
+          <svg class="h-6 w-6 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M50 10L90 90H70L50 45L30 90H10L50 10Z" fill="currentColor" />
+            <path d="M50 45L60 68H40L50 45Z" fill="#e31b23" />
+          </svg>
+          <span class="font-bold text-sm text-on-background">AzezDefender · Azezify Ecosystem</span>
+        </div>
+        <p class="text-xs text-secondary">Created by Omar Kamal (<a href="https://github.com/blueto100" class="text-primary font-semibold hover:underline">@blueto100</a>) · Dual-licensed MIT OR Apache-2.0</p>
+      </div>
+      <nav class="flex gap-8 text-xs font-medium">
+        <a class="text-secondary hover:text-primary transition-colors" href="https://azezify.com">azezify.com</a>
+        <a class="text-secondary hover:text-primary transition-colors" href="/github">GitHub</a>
+        <a class="text-secondary hover:text-primary transition-colors" href="/sha256">SHA-256</a>
+        <a class="text-secondary hover:text-primary transition-colors" href="https://github.com/blueto100/AzezDefender/blob/main/SECURITY.md">Security</a>
+      </nav>
+      <div class="flex items-center gap-2">
+        <div class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
+        <span class="text-xs uppercase font-medium text-secondary">v0.1.2 Verified</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Bottom Scrolling Marquee -->
+  <div class="fixed bottom-0 left-0 w-full z-40 bg-black text-white py-2 border-t border-black font-mono text-[10px] uppercase tracking-widest overflow-hidden">
+    <div class="marquee-container">
+      <div class="marquee-content flex items-center gap-8">
+        <span>// AZEZDEFENDER (AZZ) — ZERO-OVERHEAD NATIVE WINDOWS APPCONTAINER CONTAINMENT FOR AI AGENTS, UNTRUSTED BINARIES, AND MULTI-ACCOUNT FLEETS.</span>
+        <span class="w-2.5 h-2.5 bg-primary-container transform rotate-45 inline-block"></span>
+        <span>// WINGET INSTALL AZEZ · ZERO HYPER-V · ZERO KERNEL DRIVERS · WINDOWS 10 &amp; 11 HOME &amp; PRO.</span>
+        <span class="w-2.5 h-2.5 bg-primary-container transform rotate-45 inline-block"></span>
+        <span>// AZEZDEFENDER (AZZ) — ZERO-OVERHEAD NATIVE WINDOWS APPCONTAINER CONTAINMENT FOR AI AGENTS, UNTRUSTED BINARIES, AND MULTI-ACCOUNT FLEETS.</span>
+        <span class="w-2.5 h-2.5 bg-primary-container transform rotate-45 inline-block"></span>
+        <span>// WINGET INSTALL AZEZ · ZERO HYPER-V · ZERO KERNEL DRIVERS · WINDOWS 10 &amp; 11 HOME &amp; PRO.</span>
+      </div>
+    </div>
+  </div>
 
   <script>
     const CMDS = {
@@ -313,8 +366,15 @@
     };
     function setTab(key) {
       document.getElementById("install-cmd").textContent = CMDS[key];
-      document.getElementById("tab-winget").classList.toggle("active", key === "winget");
-      document.getElementById("tab-ps").classList.toggle("active", key === "ps");
+      const w = document.getElementById("tab-winget");
+      const p = document.getElementById("tab-ps");
+      if (key === "winget") {
+        w.className = "flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer";
+        p.className = "flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer";
+      } else {
+        w.className = "flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider text-secondary hover:text-black border-r border-black cursor-pointer";
+        p.className = "flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider bg-white text-primary cursor-pointer";
+      }
       document.getElementById("copy-btn").textContent = "Copy";
     }
     function copyCmd() {
@@ -322,7 +382,7 @@
       navigator.clipboard.writeText(txt).then(() => {
         const b = document.getElementById("copy-btn");
         b.textContent = "Copied!";
-        setTimeout(() => b.textContent = "Copy", 1800);
+        setTimeout(() => (b.textContent = "Copy"), 1800);
       });
     }
   </script>
