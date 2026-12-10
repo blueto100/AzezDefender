@@ -3,14 +3,16 @@
 use anyhow::{bail, Context, Result};
 use azez_core::{
     add_to_user_path, builtin_profiles, cleanup_stale_acls, cleanup_stale_burn_dirs,
-    create_windows_shortcut, desktop_dir, detect_toolchain, ensure_named_instance,
-    export_stix_2_1_bundle, inspect_named_instance, install_context_menu, launch_cloned_instance,
-    list_named_instances, normalize_instance_name, parse_ram_mb, pending_journal_count,
-    remove_context_menu, remove_from_user_path, resolve_profile, run_auto_burn_hygiene_test,
-    run_persistent_state_test, run_probe_inside_sandbox, run_redteam_selftest,
-    snapshot_named_instance, triage_binary, wipe_named_instance, BorderColor, CloneInstanceConfig,
-    DetonateConfig, DetonationSession, NamedInstanceConfig, SandboxConfig, SandboxSession,
-    ShortcutSpec, SignatureStatus, TargetScope, ToolchainKind,
+    create_windows_shortcut, desktop_dir, detect_host_hardware, detect_toolchain,
+    ensure_named_instance, export_stix_2_1_bundle, inspect_named_instance, install_context_menu,
+    launch_cloned_instance, list_named_instances, load_fleet_state, normalize_instance_name,
+    parse_ram_mb, pending_journal_count, remove_context_menu, remove_from_user_path,
+    resolve_profile, run_auto_burn_hygiene_test, run_persistent_state_test,
+    run_probe_inside_sandbox, run_redteam_selftest, save_fleet_state, snapshot_named_instance,
+    triage_binary, wipe_named_instance, BorderColor, CloneInstanceConfig, CloneIsolationMode,
+    DetonateConfig, DetonationSession, DevicePersona, FleetResourceManager, GeoRegion,
+    NamedInstanceConfig, SandboxConfig, SandboxSession, ShortcutSpec, SignatureStatus, TargetScope,
+    ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -66,6 +68,11 @@ enum Commands {
     SelftestProbe,
     /// Launch a blind, mutually isolated multi-instance clone of any desktop app (with DWM color border & persistent silo).
     Clone(CloneArgs),
+    /// Manage Multi-Instance Fleet resource splitting and live telemetry (`azz fleet split`, `azz fleet top`).
+    Fleet {
+        #[command(subcommand)]
+        action: FleetAction,
+    },
     /// Manage Named Persistent Instances & Stateful Agent Memory (`azez instance list/inspect/snapshot/wipe`).
     #[command(alias = "mem")]
     Instance {
@@ -215,6 +222,24 @@ struct RunArgs {
 }
 
 #[derive(Subcommand)]
+enum FleetAction {
+    /// Auto-split remaining host CPU/RAM/GPU across active instances while reserving capacity for main PC.
+    Split {
+        /// Percentage of CPU to reserve for your main PC (default 30%).
+        #[arg(long, default_value_t = 30)]
+        reserve_cpu: u32,
+        /// RAM to reserve for your main PC (e.g. `8192M`, `8G`).
+        #[arg(long, default_value = "8192M")]
+        reserve_ram: String,
+        /// Percentage of GPU budget to reserve for your main PC (default 30%).
+        #[arg(long, default_value_t = 30)]
+        reserve_gpu: u32,
+    },
+    /// Print a live table of host hardware capacity and all active fleet instances.
+    Top,
+}
+
+#[derive(Subcommand)]
 enum InstanceAction {
     /// List all saved `@<name>` persistent instances, quotas, disk memory footprint, and workspace.
     List,
@@ -333,6 +358,38 @@ struct CloneArgs {
     #[arg(long, alias = "shortcut")]
     desktop_shortcut: bool,
 
+    /// Isolation tier: `mask` (Identity & Hardware Masking) or `full` (Full Kernel AppContainer Sandbox).
+    #[arg(long, default_value = "mask")]
+    mode: String,
+
+    /// World region preset for device persona (`auto`, `us-east`, `us-west`, `uk`, `de`, `nl`, `jp`, `sg`, `ca`).
+    #[arg(long, default_value = "auto")]
+    region: String,
+
+    /// Optional per-instance proxy URL (`socks5://...` or `http://...`) for distinct exit IP.
+    #[arg(long)]
+    proxy: Option<String>,
+
+    /// Optional shared folder that multiple mutually blind instances can read and write.
+    #[arg(long, alias = "shared-dir")]
+    shared_folder: Option<PathBuf>,
+
+    /// Enforce strict egress kill-switch (block all direct outbound traffic except the proxy IP:Port).
+    #[arg(long)]
+    strict_egress: bool,
+
+    /// Hard RAM cap for this cloned instance (e.g. `2048M`, `4G`).
+    #[arg(long)]
+    max_ram: Option<String>,
+
+    /// Hard CPU rate percentage cap (1-100%).
+    #[arg(long, alias = "cpu-cap")]
+    max_cpu: Option<u32>,
+
+    /// GPU allocation budget (0 disables hardware GPU acceleration for Chromium/Electron).
+    #[arg(long, default_value_t = 100)]
+    max_gpu: u32,
+
     /// Optional arguments passed to the cloned app (after `--`).
     #[arg(last = true)]
     args: Vec<String>,
@@ -387,6 +444,7 @@ fn main() -> Result<()> {
         Commands::Triage { binary } => cmd_triage(&binary),
         Commands::SelftestProbe => cmd_selftest_probe(),
         Commands::Clone(args) => cmd_clone(args),
+        Commands::Fleet { action } => cmd_fleet(action),
         Commands::Instance { action } => cmd_instance(action),
         Commands::Init => cmd_init(),
         Commands::Update => cmd_update(),
@@ -711,6 +769,26 @@ fn cmd_clone(args: CloneArgs) -> Result<()> {
         );
     }
 
+    let isolation_mode = match args.mode.to_lowercase().as_str() {
+        "full" | "sandbox" => CloneIsolationMode::FullSandbox,
+        _ => CloneIsolationMode::HardwareMaskingOnly,
+    };
+    let region = GeoRegion::from_name(&args.region).unwrap_or(GeoRegion::AutoRandom);
+    let max_ram_mb = match args.max_ram {
+        Some(ref s) => Some(parse_ram_mb(s)?),
+        None => None,
+    };
+    let app_stem = app_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("app");
+    let persona = DevicePersona::from_seed(
+        &format!("{app_stem}:{instance_name}"),
+        region,
+        args.proxy.clone(),
+        args.max_gpu,
+    );
+
     let cfg = CloneInstanceConfig {
         app_path: app_path.clone(),
         instance_name: instance_name.clone(),
@@ -718,20 +796,28 @@ fn cmd_clone(args: CloneArgs) -> Result<()> {
         border_color,
         network_mode: args.net.into(),
         inject_chromium_user_data_dir: !args.no_user_data_dir,
-        max_ram_mb: None,
-        cpu_rate_percent: None,
+        max_ram_mb,
+        cpu_rate_percent: args.max_cpu,
+        isolation_mode,
+        persona: Some(persona.clone()),
+        shared_folder: args.shared_folder.clone(),
+        strict_egress: args.strict_egress,
+        restrict_to_single_folder: isolation_mode == CloneIsolationMode::FullSandbox
+            && args.shared_folder.is_some(),
     };
 
     let session = launch_cloned_instance(cfg).context("Failed to launch blind cloned instance")?;
 
     println!(
-        "{} Blind Clone `{}` active in {}ms | PID {} | Border: {} | SID {}",
+        "{} Blind Clone `{}` [{}] active in {}ms | PID {} | Host: {} | MAC: {} | Region: {}",
         "[CLONE ON]".cyan().bold(),
         instance_name,
+        isolation_mode.short_badge(),
         session.startup_ms,
         session.root_pid,
-        border_color.label(),
-        session.appcontainer_sid().dimmed()
+        persona.hostname,
+        persona.virtual_mac,
+        persona.region.label()
     );
 
     let interrupted = Arc::new(AtomicBool::new(false));
@@ -858,6 +944,120 @@ fn cmd_uninstall() -> Result<()> {
         "[DONE]".green().bold()
     );
     Ok(())
+}
+
+fn cmd_fleet(action: FleetAction) -> Result<()> {
+    match action {
+        FleetAction::Split {
+            reserve_cpu,
+            reserve_ram,
+            reserve_gpu,
+        } => {
+            let reserve_ram_mb = parse_ram_mb(&reserve_ram)?;
+            let mut mgr = FleetResourceManager::detect();
+            mgr.reserve_cpu_pct = reserve_cpu.min(90);
+            mgr.reserve_ram_mb = reserve_ram_mb;
+            mgr.reserve_gpu_pct = reserve_gpu.min(100);
+
+            let mut state = load_fleet_state();
+            state.reserve_cpu_pct = mgr.reserve_cpu_pct;
+            state.reserve_ram_mb = mgr.reserve_ram_mb;
+            state.reserve_gpu_pct = mgr.reserve_gpu_pct;
+            state.auto_split_enabled = true;
+
+            let n = state.instances.len();
+            let (per_cpu, per_ram, per_gpu) = mgr.compute_split(n);
+            for inst in &mut state.instances {
+                inst.cpu_cap_pct = per_cpu;
+                inst.ram_cap_mb = per_ram;
+                inst.gpu_cap_pct = per_gpu;
+            }
+            save_fleet_state(&state)?;
+
+            let (pool_cpu, pool_ram, pool_gpu) = mgr.available_pool();
+            println!(
+                "{} Host: {} cores | {} MB RAM | {} ({} MB VRAM)",
+                "[FLEET]".cyan().bold(),
+                mgr.host.logical_cores,
+                mgr.host.total_ram_mb,
+                mgr.host.gpu_name,
+                mgr.host.total_vram_mb
+            );
+            println!(
+                "  Reserved for Main PC: {}% CPU | {} MB RAM | {}% GPU",
+                mgr.reserve_cpu_pct, mgr.reserve_ram_mb, mgr.reserve_gpu_pct
+            );
+            println!(
+                "  Available Sandbox Pool: {}% CPU | {} MB RAM | {}% GPU",
+                pool_cpu, pool_ram, pool_gpu
+            );
+            println!(
+                "  {} Per-Instance Split ({} active): {}% CPU | {} MB RAM | {}% GPU",
+                "[APPLIED]".green().bold(),
+                n.max(1),
+                per_cpu,
+                per_ram,
+                per_gpu
+            );
+            Ok(())
+        }
+        FleetAction::Top => {
+            let host = detect_host_hardware();
+            let state = load_fleet_state();
+            println!(
+                "{} Host PC: {} logical cores | {} MB RAM | {} ({} / {} MB VRAM)",
+                "[FLEET TOP]".cyan().bold(),
+                host.logical_cores,
+                host.total_ram_mb,
+                host.gpu_name,
+                host.used_vram_mb,
+                host.total_vram_mb
+            );
+            println!(
+                "  Reserve: {}% CPU | {} MB RAM | {}% GPU | Auto-Split: {}\n",
+                state.reserve_cpu_pct,
+                state.reserve_ram_mb,
+                state.reserve_gpu_pct,
+                if state.auto_split_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                }
+            );
+            if state.instances.is_empty() {
+                println!(
+                    "  No active fleet instances recorded. Launch instances from `azez-ui` or `azz clone`."
+                );
+                return Ok(());
+            }
+            let mut table = Table::new();
+            table.load_preset(UTF8_FULL_CONDENSED);
+            table.set_header(vec![
+                "Instance",
+                "PID",
+                "Mode",
+                "CPU % (Used/Cap)",
+                "RAM MB (Used/Cap)",
+                "GPU Cap",
+                "Egress",
+                "Shared Dir",
+            ]);
+            for inst in &state.instances {
+                table.add_row(vec![
+                    inst.name.clone(),
+                    inst.pid.to_string(),
+                    inst.mode.clone(),
+                    format!("{:.1}% / {}%", inst.cpu_pct, inst.cpu_cap_pct),
+                    format!("{:.0} / {} MB", inst.ram_mb, inst.ram_cap_mb),
+                    format!("{}%", inst.gpu_cap_pct),
+                    inst.egress.clone(),
+                    inst.shared_dir.clone().unwrap_or_else(|| "-".to_string()),
+                ]);
+            }
+            println!("{table}");
+            Ok(())
+        }
+    }
 }
 
 fn cmd_instance(action: InstanceAction) -> Result<()> {

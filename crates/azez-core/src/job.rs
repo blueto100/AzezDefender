@@ -142,6 +142,59 @@ impl SandboxJob {
         Ok(job)
     }
 
+    /// Dynamically updates RAM and CPU hard caps on an already-running Job Object in real time.
+    pub fn update_limits(
+        &self,
+        max_ram_mb: Option<u64>,
+        cpu_rate_percent: Option<u32>,
+    ) -> Result<()> {
+        let mut ext = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let mut flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(ram_mb) = max_ram_mb {
+            flags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+            ext.JobMemoryLimit = (ram_mb.max(64) as usize).saturating_mul(1024 * 1024);
+        }
+        ext.BasicLimitInformation.LimitFlags = flags;
+        // SAFETY: `self.handle` is a valid live Job Object handle and `ext` matches `JobObjectExtendedLimitInformation`.
+        unsafe {
+            SetInformationJobObject(
+                self.handle,
+                JobObjectExtendedLimitInformation,
+                (&ext as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .map_err(|e| AzezError::Win32 {
+                context: "SetInformationJobObject(UpdateExtendedLimit)",
+                source: e,
+            })?;
+        }
+
+        if let Some(pct) = cpu_rate_percent {
+            let clamped = pct.clamp(1, 100);
+            let cpu = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+                ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE
+                    | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
+                Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 {
+                    CpuRate: clamped * 100,
+                },
+            };
+            // SAFETY: `self.handle` is valid and `cpu` matches `JobObjectCpuRateControlInformation`.
+            unsafe {
+                SetInformationJobObject(
+                    self.handle,
+                    JobObjectCpuRateControlInformation,
+                    (&cpu as *const JOBOBJECT_CPU_RATE_CONTROL_INFORMATION).cast(),
+                    size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+                )
+                .map_err(|e| AzezError::Win32 {
+                    context: "SetInformationJobObject(UpdateCpuRateControl)",
+                    source: e,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Assigns a newly created (suspended) process to this Job Object.
     pub fn assign_process(&self, process_handle: HANDLE) -> Result<()> {
         unsafe {

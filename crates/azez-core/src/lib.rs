@@ -16,10 +16,12 @@ pub mod dacl;
 pub mod detonate;
 pub mod dwm_border;
 pub mod error;
+pub mod fleet;
 pub mod honeypot;
 pub mod instance;
 pub mod integration;
 pub mod job;
+pub mod persona;
 pub mod sandbox;
 pub mod selftest;
 pub mod toolchain;
@@ -44,6 +46,11 @@ pub use dacl::{cleanup_stale_acls, journal_path, pending_journal_count, CleanupR
 pub use detonate::{DetonateConfig, DetonationReport, DetonationSession, DroppedFileInfo};
 pub use dwm_border::{apply_border_color_to_pids, BorderColor};
 pub use error::{AzezError, Result};
+pub use fleet::{
+    detect_host_hardware, fleet_state_path, load_fleet_state, query_dxgi_gpu_vram,
+    save_fleet_state, FleetInstanceSnapshot, FleetResourceManager, FleetStateFile,
+    HostHardwareInfo,
+};
 pub use instance::{
     ensure_named_instance, inspect_named_instance, list_named_instances, named_instance_dir,
     normalize_instance_name, snapshot_named_instance, wipe_named_instance, NamedInstanceConfig,
@@ -54,6 +61,10 @@ pub use integration::{
     is_context_menu_installed, remove_context_menu, remove_from_user_path, ShortcutSpec,
 };
 pub use job::{query_process_image_name, JobTelemetry};
+pub use persona::{
+    compute_auto_split, total_system_ram_mb, verify_egress_ip, CloneIsolationMode, DevicePersona,
+    EgressProbeResult, GeoRegion,
+};
 pub use sandbox::{SandboxSession, SandboxTelemetry};
 pub use selftest::{run_probe_inside_sandbox, run_redteam_selftest, AttackCheck, SelfTestReport};
 pub use toolchain::{collect_toolchain_roots, detect_toolchain, DetectedToolchain, ToolchainKind};

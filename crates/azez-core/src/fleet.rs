@@ -1,0 +1,253 @@
+//! Multi-Instance Fleet Resource Manager & Host Hardware Telemetry (`azez fleet`).
+//!
+//! - Detects host logical CPU cores, physical RAM (`GlobalMemoryStatusEx`), and GPU adapter
+//!   VRAM budget/usage via documented Win32 DXGI (`CreateDXGIFactory1` -> `IDXGIAdapter3::QueryVideoMemoryInfo`).
+//! - Computes remaining sandbox pool after subtracting the user's Main PC Reserve.
+//! - Dynamically rebalances CPU and RAM caps across all active `SandboxJob` objects in real time
+//!   via `SetInformationJobObject`.
+//! - Persists lightweight fleet telemetry (`%LOCALAPPDATA%\AzezDefender\fleet_state.json`) so
+//!   `azz fleet top` and `azz fleet split` work from any terminal.
+
+use crate::error::Result;
+use crate::job::SandboxJob;
+use crate::persona::{compute_auto_split, total_system_ram_mb};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use windows::core::Interface;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+    DXGI_QUERY_VIDEO_MEMORY_INFO,
+};
+
+/// Detected hardware capabilities of the host Windows PC.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostHardwareInfo {
+    pub logical_cores: usize,
+    pub total_ram_mb: u64,
+    pub gpu_name: String,
+    pub total_vram_mb: u64,
+    pub used_vram_mb: u64,
+}
+
+/// Live snapshot of a single active instance stored in `fleet_state.json` for `azz fleet top`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FleetInstanceSnapshot {
+    pub name: String,
+    pub pid: u32,
+    pub mode: String,
+    pub cpu_pct: f64,
+    pub cpu_cap_pct: u32,
+    pub ram_mb: f64,
+    pub ram_cap_mb: u64,
+    pub gpu_cap_pct: u32,
+    pub egress: String,
+    pub shared_dir: Option<String>,
+}
+
+/// Persisted fleet state & reserve settings (`%LOCALAPPDATA%\AzezDefender\fleet_state.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FleetStateFile {
+    pub reserve_cpu_pct: u32,
+    pub reserve_ram_mb: u64,
+    pub reserve_gpu_pct: u32,
+    pub auto_split_enabled: bool,
+    pub instances: Vec<FleetInstanceSnapshot>,
+}
+
+impl Default for FleetStateFile {
+    fn default() -> Self {
+        let total_ram = total_system_ram_mb();
+        Self {
+            reserve_cpu_pct: 30,
+            reserve_ram_mb: (total_ram / 3).clamp(2048, total_ram.saturating_sub(1024)),
+            reserve_gpu_pct: 30,
+            auto_split_enabled: true,
+            instances: Vec::new(),
+        }
+    }
+}
+
+/// Dynamic resource pool manager for multi-instance fleets.
+#[derive(Debug, Clone)]
+pub struct FleetResourceManager {
+    pub host: HostHardwareInfo,
+    pub reserve_cpu_pct: u32,
+    pub reserve_ram_mb: u64,
+    pub reserve_gpu_pct: u32,
+    pub auto_split_enabled: bool,
+}
+
+impl FleetResourceManager {
+    pub fn detect() -> Self {
+        let host = detect_host_hardware();
+        let default_reserve_ram =
+            (host.total_ram_mb / 3).clamp(2048, host.total_ram_mb.saturating_sub(1024));
+        Self {
+            host,
+            reserve_cpu_pct: 30,
+            reserve_ram_mb: default_reserve_ram,
+            reserve_gpu_pct: 30,
+            auto_split_enabled: true,
+        }
+    }
+
+    /// Returns the remaining `(pool_cpu_pct, pool_ram_mb, pool_gpu_pct)` available for sandboxes.
+    pub fn available_pool(&self) -> (u32, u64, u32) {
+        let pool_cpu = 100u32.saturating_sub(self.reserve_cpu_pct.min(90));
+        let pool_ram = self
+            .host
+            .total_ram_mb
+            .saturating_sub(self.reserve_ram_mb.min(self.host.total_ram_mb));
+        let pool_gpu = 100u32.saturating_sub(self.reserve_gpu_pct.min(100));
+        (pool_cpu, pool_ram, pool_gpu)
+    }
+
+    /// Computes per-instance `(cpu_pct, ram_mb, gpu_pct)` evenly across `active_count` instances.
+    pub fn compute_split(&self, active_count: usize) -> (u32, u64, u32) {
+        compute_auto_split(
+            self.reserve_cpu_pct,
+            self.reserve_ram_mb,
+            self.reserve_gpu_pct,
+            self.host.total_ram_mb,
+            active_count,
+        )
+    }
+
+    /// Dynamically applies the evenly split CPU and RAM caps to every active `SandboxJob`
+    /// via `SetInformationJobObject`. Returns the applied `(per_cpu, per_ram, per_gpu)`.
+    pub fn rebalance_jobs(&self, jobs: &[&SandboxJob]) -> Result<(u32, u64, u32)> {
+        let (per_cpu, per_ram, per_gpu) = self.compute_split(jobs.len());
+        for job in jobs {
+            job.update_limits(Some(per_ram), Some(per_cpu))?;
+        }
+        Ok((per_cpu, per_ram, per_gpu))
+    }
+}
+
+/// Detects logical CPU cores, total physical RAM, and primary DXGI GPU VRAM budget/usage.
+pub fn detect_host_hardware() -> HostHardwareInfo {
+    let logical_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let total_ram_mb = total_system_ram_mb();
+    let (gpu_name, total_vram_mb, used_vram_mb) = query_dxgi_gpu_vram();
+    HostHardwareInfo {
+        logical_cores,
+        total_ram_mb,
+        gpu_name,
+        total_vram_mb,
+        used_vram_mb,
+    }
+}
+
+/// Queries primary GPU name, dedicated VRAM/budget (MB), and current VRAM usage (MB) via DXGI `IDXGIAdapter3`.
+pub fn query_dxgi_gpu_vram() -> (String, u64, u64) {
+    // SAFETY: Standard documented Win32 DXGI 1.4 read-only queries (`CreateDXGIFactory1`,
+    // `EnumAdapters1`, `IDXGIAdapter3::QueryVideoMemoryInfo`). All COM interfaces are released on drop.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            return ("Integrated / Unknown GPU".to_string(), 0, 0);
+        };
+        let Ok(adapter) = factory.EnumAdapters1(0) else {
+            return ("Integrated / Unknown GPU".to_string(), 0, 0);
+        };
+        let desc = adapter.GetDesc1().ok();
+        let name = desc
+            .as_ref()
+            .map(|d| {
+                let end = d
+                    .Description
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(d.Description.len());
+                String::from_utf16_lossy(&d.Description[..end])
+                    .trim()
+                    .to_string()
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Windows GPU".to_string());
+
+        let fallback_vram_mb = desc
+            .as_ref()
+            .map(|d| (d.DedicatedVideoMemory as u64) / (1024 * 1024))
+            .unwrap_or(0);
+
+        if let Ok(adapter3) = adapter.cast::<IDXGIAdapter3>() {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            if adapter3
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info)
+                .is_ok()
+            {
+                let budget_mb = (info.Budget / (1024 * 1024)).max(fallback_vram_mb);
+                let used_mb = info.CurrentUsage / (1024 * 1024);
+                return (name, budget_mb, used_mb);
+            }
+        }
+        (name, fallback_vram_mb, 0)
+    }
+}
+
+/// Path to `%LOCALAPPDATA%\AzezDefender\fleet_state.json`.
+pub fn fleet_state_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("AzezDefender")
+        .join("fleet_state.json")
+}
+
+/// Loads persisted fleet state (or defaults if absent).
+pub fn load_fleet_state() -> FleetStateFile {
+    let p = fleet_state_path();
+    std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Atomically persists fleet state to `%LOCALAPPDATA%\AzezDefender\fleet_state.json`.
+pub fn save_fleet_state(state: &FleetStateFile) -> Result<()> {
+    let p = fleet_state_path();
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(state)
+        .map_err(|e| crate::error::AzezError::Config(e.to_string()))?;
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fleet_auto_splitter_rebalances_live_job_objects_without_overflow() {
+        let mut mgr = FleetResourceManager::detect();
+        mgr.host.total_ram_mb = 16_384;
+        mgr.reserve_cpu_pct = 30;
+        mgr.reserve_ram_mb = 4096;
+        mgr.reserve_gpu_pct = 20;
+
+        let job1 = SandboxJob::create(Some(2048), Some(50), false).unwrap();
+        let job2 = SandboxJob::create(Some(2048), Some(50), false).unwrap();
+        let job3 = SandboxJob::create(Some(2048), Some(50), false).unwrap();
+
+        // Split across 2 live Job Objects -> 35% CPU, 6144 MB RAM, 40% GPU
+        let (c2, r2, g2) = mgr.rebalance_jobs(&[&job1, &job2]).unwrap();
+        assert_eq!((c2, r2, g2), (35, 6144, 40));
+
+        // Scale up to 3 live Job Objects -> 23% CPU, 4096 MB RAM, 26% GPU
+        let (c3, r3, g3) = mgr.rebalance_jobs(&[&job1, &job2, &job3]).unwrap();
+        assert_eq!((c3, r3, g3), (23, 4096, 26));
+
+        // Scale down to 1 live Job Object -> 70% CPU, 12288 MB RAM, 80% GPU
+        let (c1, r1, g1) = mgr.rebalance_jobs(&[&job1]).unwrap();
+        assert_eq!((c1, r1, g1), (70, 12288, 80));
+
+        // Edge case: 0 active instances must never panic or divide by zero
+        let (c0, r0, g0) = mgr.compute_split(0);
+        assert_eq!((c0, r0, g0), (70, 12288, 80));
+    }
+}

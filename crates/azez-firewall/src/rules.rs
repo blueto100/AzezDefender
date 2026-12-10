@@ -179,6 +179,109 @@ impl FirewallGuard {
         }
     }
 
+    /// Applies a strict egress kill-switch for a per-instance proxy (`--strict-egress`):
+    /// installs an AppContainer-SID-scoped outbound allow rule strictly for the proxy's resolved
+    /// `IP:Port` and blocks all other direct outbound TCP/UDP traffic so the host IP cannot leak
+    /// if the proxy drops.
+    pub fn apply_proxy_killswitch(
+        session_id: &str,
+        appcontainer_sid: &str,
+        proxy_url: &str,
+    ) -> Result<Self, FirewallError> {
+        let rule_prefix = format!(
+            "AzezDefender_KS_{}",
+            &session_id[..session_id.len().min(10)]
+        );
+        let Some((host, port)) = parse_proxy_host_port(proxy_url) else {
+            return Ok(Self {
+                rule_names: Vec::new(),
+                status: FirewallStatus {
+                    mode: NetworkMode::Allowlist,
+                    rules_installed: false,
+                    resolved_ips: Vec::new(),
+                    rule_prefix,
+                    note: format!("Could not parse proxy host:port from `{proxy_url}`."),
+                },
+            });
+        };
+
+        let resolved_ips = resolve_domains(std::slice::from_ref(&host));
+        let mut rule_names = Vec::new();
+        if resolved_ips.is_empty() {
+            return Ok(Self {
+                rule_names,
+                status: FirewallStatus {
+                    mode: NetworkMode::Allowlist,
+                    rules_installed: false,
+                    resolved_ips,
+                    rule_prefix,
+                    note: format!("Could not resolve proxy host `{host}` for kill-switch."),
+                },
+            });
+        }
+
+        let ip_list = resolved_ips.join(",");
+        let port_str = port.to_string();
+        let allow_rule = format!("{rule_prefix}_PROXY_ALLOW");
+        let block_rule = format!("{rule_prefix}_DIRECT_BLOCK");
+
+        let allow_ok = run_netsh(&[
+            "advfirewall",
+            "firewall",
+            "add",
+            "rule",
+            &format!("name={allow_rule}"),
+            "dir=out",
+            "action=allow",
+            "protocol=TCP",
+            &format!("remoteip={ip_list}"),
+            &format!("remoteport={port_str}"),
+            &format!("apppkgid={appcontainer_sid}"),
+            "enable=yes",
+        ]);
+        let block_ok = run_netsh(&[
+            "advfirewall",
+            "firewall",
+            "add",
+            "rule",
+            &format!("name={block_rule}"),
+            "dir=out",
+            "action=block",
+            "protocol=any",
+            &format!("apppkgid={appcontainer_sid}"),
+            "enable=yes",
+        ]);
+
+        if allow_ok {
+            rule_names.push(allow_rule);
+        }
+        if block_ok {
+            rule_names.push(block_rule);
+        }
+
+        let installed = allow_ok && block_ok;
+        let note = if installed {
+            format!(
+                "Strict Egress Kill-Switch active: ONLY {ip_list}:{port_str} permitted; all direct host egress blocked."
+            )
+        } else {
+            format!(
+                "Kill-switch firewall rules require elevation; proxy routing ({host}:{port_str}) and DNS-leak shield active."
+            )
+        };
+
+        Ok(Self {
+            rule_names,
+            status: FirewallStatus {
+                mode: NetworkMode::Allowlist,
+                rules_installed: installed,
+                resolved_ips,
+                rule_prefix,
+                note,
+            },
+        })
+    }
+
     pub fn status(&self) -> &FirewallStatus {
         &self.status
     }
@@ -218,6 +321,29 @@ pub fn resolve_domains(domains: &[String]) -> Vec<String> {
         }
     }
     ips.into_iter().collect()
+}
+
+fn parse_proxy_host_port(proxy_url: &str) -> Option<(String, u16)> {
+    let stripped = proxy_url
+        .trim()
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(proxy_url.trim());
+    // Strip optional user:pass@ prefix
+    let host_port = stripped
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(stripped)
+        .split('/')
+        .next()?;
+    let (host, port_s) = host_port.rsplit_once(':')?;
+    let port: u16 = port_s.parse().ok()?;
+    let clean_host = host.trim_matches(|c| c == '[' || c == ']').to_string();
+    if clean_host.is_empty() {
+        None
+    } else {
+        Some((clean_host, port))
+    }
 }
 
 fn run_netsh(args: &[&str]) -> bool {

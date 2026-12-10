@@ -11,9 +11,11 @@ use crate::config::{SandboxConfig, TargetScope};
 use crate::dacl::is_protected_ancestor_root;
 use crate::dwm_border::BorderColor;
 use crate::error::{AzezError, Result};
+use crate::persona::{CloneIsolationMode, DevicePersona, GeoRegion};
 use crate::sandbox::SandboxSession;
 use azez_firewall::NetworkMode;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Configuration for launching a blind cloned application instance.
@@ -27,6 +29,22 @@ pub struct CloneInstanceConfig {
     pub inject_chromium_user_data_dir: bool,
     pub max_ram_mb: Option<u64>,
     pub cpu_rate_percent: Option<u32>,
+    #[serde(default)]
+    pub isolation_mode: CloneIsolationMode,
+    #[serde(default)]
+    pub persona: Option<DevicePersona>,
+    /// Optional shared workspace folder that multiple mutually blind instances can read/write
+    /// without being aware of each other's profiles, cookies, or process namespaces.
+    #[serde(default)]
+    pub shared_folder: Option<PathBuf>,
+    /// Enforce strict egress kill-switch (block all direct outbound traffic except the proxy IP:Port).
+    #[serde(default)]
+    pub strict_egress: bool,
+    /// When `true`, enforce a hard Win32 AppContainer + NTFS DACL jail so this instance can ONLY
+    /// see and access `shared_folder` (and its own isolated VFS vault) — every other folder on
+    /// the PC returns `ERROR_ACCESS_DENIED`.
+    #[serde(default)]
+    pub restrict_to_single_folder: bool,
 }
 
 /// Metadata for a saved persistent instance vault on disk.
@@ -167,11 +185,45 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
     let profile_name = instance_profile_name(&app_name, &cfg.instance_name);
 
     let mut args = cfg.args.clone();
+    let is_chromium = is_chromium_or_electron_app(&app_path);
     if cfg.inject_chromium_user_data_dir
-        && is_chromium_or_electron_app(&app_path)
+        && is_chromium
         && !args.iter().any(|a| a.starts_with("--user-data-dir"))
     {
         args.push(format!("--user-data-dir={}", user_data_dir.display()));
+    }
+
+    // Apply per-instance Device Persona (unique virtual hostname, username, LAA MAC,
+    // machine GUID, world region timezone/locale, GPU budget, and optional proxy exit IP).
+    let mut extra_env: BTreeMap<String, String> = BTreeMap::new();
+    let persona = cfg.persona.clone().unwrap_or_else(|| {
+        DevicePersona::from_seed(
+            &format!("{app_name}:{}", cfg.instance_name),
+            GeoRegion::AutoRandom,
+            None,
+            100,
+        )
+    });
+    persona.apply_to_env_and_args(is_chromium, &mut extra_env, &mut args);
+    if cfg.strict_egress {
+        extra_env.insert("AZEZ_STRICT_EGRESS".to_string(), "1".to_string());
+    }
+
+    // Optional mutually-blind Shared Folder (both instances can R/W this folder without
+    // seeing each other's VFS profiles, cookies, or process namespaces).
+    let mut shared_work_dir: Option<PathBuf> = None;
+    if let Some(ref shared) = cfg.shared_folder {
+        let trimmed = shared
+            .to_string_lossy()
+            .trim()
+            .trim_matches('"')
+            .to_string();
+        if !trimmed.is_empty() {
+            let sp = PathBuf::from(&trimmed);
+            let _ = std::fs::create_dir_all(&sp);
+            extra_env.insert("AZEZ_SHARED_DIR".to_string(), sp.display().to_string());
+            shared_work_dir = Some(sp);
+        }
     }
 
     // Mount the app's own install directory Read+Execute ONLY if it's a dedicated app folder
@@ -185,8 +237,20 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         }
     }
 
+    let full_sandbox =
+        cfg.restrict_to_single_folder || cfg.isolation_mode == CloneIsolationMode::FullSandbox;
+
+    if cfg.restrict_to_single_folder && shared_work_dir.is_none() {
+        return Err(AzezError::Config(
+            "Restrict instance access to one folder is enabled — pick a specific folder first."
+                .to_string(),
+        ));
+    }
+
     let sandbox_cfg = SandboxConfig {
-        target: TargetScope::Directory(vault_dir.clone()),
+        target: TargetScope::Directory(
+            shared_work_dir.clone().unwrap_or_else(|| vault_dir.clone()),
+        ),
         command: app_path.to_string_lossy().to_string(),
         args,
         shadow_mode: false,
@@ -199,7 +263,7 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         block_child_processes: false,
         honeypot_enabled: false, // Persistent user app vault — no decoy tripwires
         honeypot_auto_kill: false,
-        extra_env: Default::default(),
+        extra_env,
         profile_name: Some(format!("clone:{app_name}/{}", cfg.instance_name)),
         persistent_profile_name: Some(profile_name),
         persistent_vfs_root: Some(vault_dir),
@@ -207,21 +271,14 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         border_color: Some(cfg.border_color),
         detonation_hardening: false,
         disallow_win32k: false,
-        // Note: BNO isolation blocks csrss/win32k shared sections for GUI apps, preventing
-        // windows from appearing. Per-instance VFS (`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`TEMP`)
-        // + Chromium `--user-data-dir` + Job Object + Win11 DWM border gives instant visible
-        // multi-instance windows with isolated cookies, profiles, and account storage!
         bno_isolation_prefix: None,
         allow_webcam: false,
         allow_microphone: false,
         allow_location: false,
-        // Use native Win32 BNO Namespace Isolation + Isolated VFS + Job Object + DWM Border
-        // so desktop GUI / Electron / Chromium / DirectX apps open visible windows cleanly
-        // while remaining 100% blind to sibling instances' mutexes, cookies, and storage!
-        use_appcontainer: false,
-        uipi_restrict: false,
-        working_dir_override: app_path.parent().map(PathBuf::from),
-        allow_localhost_loopback: true,
+        use_appcontainer: full_sandbox,
+        uipi_restrict: full_sandbox,
+        working_dir_override: shared_work_dir.or_else(|| app_path.parent().map(PathBuf::from)),
+        allow_localhost_loopback: !full_sandbox,
     };
 
     SandboxSession::launch(sandbox_cfg)

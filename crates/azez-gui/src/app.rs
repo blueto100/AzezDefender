@@ -11,18 +11,20 @@ use crate::file_picker::{pick_file, pick_file_with_title, pick_folder};
 use crate::panic_hotkey::spawn_global_panic_hotkey;
 use crate::theme::{
     self, card_frame, status_pill, AMBER, AMBER_TINT, BG_CANVAS, BG_CARD, BG_CARD_HOVER,
-    BG_SIDEBAR, BORDER_HAIRLINE, CRIMSON, CRIMSON_TINT, CYAN, EMERALD, EMERALD_TINT, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    BG_SIDEBAR, BORDER_HAIRLINE, CRIMSON, CRIMSON_TINT, CYAN, CYAN_TINT, EMERALD, EMERALD_TINT,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
-    cleanup_stale_acls, create_windows_shortcut, desktop_dir, ensure_named_instance,
-    install_context_menu, is_context_menu_installed, launch_cloned_instance, list_named_instances,
-    normalize_instance_name, pending_journal_count, remove_context_menu, run_redteam_selftest,
-    scan_installed_apps, snapshot_named_instance, wipe_named_instance, AuditEventKind, BorderColor,
-    CloneInstanceConfig, CowDiff, IndexedApp, NamedInstanceConfig, NamedInstanceSummary,
-    SandboxConfig, SandboxSession, SandboxTelemetry, SelfTestReport, ShortcutSpec, TargetScope,
-    ToolchainKind,
+    cleanup_stale_acls, compute_auto_split, create_windows_shortcut, desktop_dir,
+    detect_host_hardware, ensure_named_instance, install_context_menu, is_context_menu_installed,
+    launch_cloned_instance, list_named_instances, normalize_instance_name, pending_journal_count,
+    remove_context_menu, run_redteam_selftest, save_fleet_state, scan_installed_apps,
+    snapshot_named_instance, verify_egress_ip, wipe_named_instance, AuditEventKind, BorderColor,
+    CloneInstanceConfig, CloneIsolationMode, CowDiff, DevicePersona, FleetInstanceSnapshot,
+    FleetStateFile, GeoRegion, HostHardwareInfo, IndexedApp, NamedInstanceConfig,
+    NamedInstanceSummary, SandboxConfig, SandboxSession, SandboxTelemetry, SelfTestReport,
+    ShortcutSpec, TargetScope, ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Vec2, ViewportCommand};
@@ -57,6 +59,14 @@ struct TrackedInstance {
     cpu_pct: f64,
     ram_mb: f64,
     disk_mb: f64,
+    cpu_cap_pct: u32,
+    ram_cap_mb: u64,
+    gpu_cap_pct: u32,
+    isolation_mode: CloneIsolationMode,
+    persona: Option<DevicePersona>,
+    shared_folder: Option<PathBuf>,
+    strict_egress: bool,
+    verified_egress: Option<String>,
     cpu_history: VecDeque<[f64; 2]>,
     ram_history: VecDeque<[f64; 2]>,
     disk_history: VecDeque<[f64; 2]>,
@@ -64,11 +74,19 @@ struct TrackedInstance {
 }
 
 impl TrackedInstance {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         label: String,
         kind: &'static str,
         border: BorderColor,
         session: SandboxSession,
+        cpu_cap_pct: u32,
+        ram_cap_mb: u64,
+        gpu_cap_pct: u32,
+        isolation_mode: CloneIsolationMode,
+        persona: Option<DevicePersona>,
+        shared_folder: Option<PathBuf>,
+        strict_egress: bool,
     ) -> Self {
         let tel = session.telemetry();
         let id = session.session_id.clone();
@@ -84,6 +102,14 @@ impl TrackedInstance {
             cpu_pct: 0.0,
             ram_mb: 0.0,
             disk_mb: 0.0,
+            cpu_cap_pct,
+            ram_cap_mb,
+            gpu_cap_pct,
+            isolation_mode,
+            persona,
+            shared_folder,
+            strict_egress,
+            verified_egress: None,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             ram_history: VecDeque::with_capacity(HISTORY_LEN),
             disk_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -128,12 +154,29 @@ pub struct AzezApp {
     app_search: String,
     show_utility_apps: bool,
 
-    // Blind Cloner form + Saved Named Persistent Instances (`@<name>`)
+    // Blind Cloner form + Device Persona + Shared Folder + Saved Named Persistent Instances (`@<name>`)
     clone_app_path: String,
     clone_instance_name: String,
     clone_border_color: BorderColor,
     clone_inject_userdata: bool,
+    clone_isolation_mode: CloneIsolationMode,
+    clone_region: GeoRegion,
+    clone_proxy_url: String,
+    clone_persona_preview: DevicePersona,
+    clone_gpu_budget_pct: u32,
+    clone_shared_folder: String,
+    clone_strict_egress: bool,
+    clone_restrict_to_folder: bool,
     saved_instances: Vec<NamedInstanceSummary>,
+
+    // Host PC Resource Reserve & Auto-Split Pool (CPU / RAM / DXGI GPU VRAM)
+    host_hw: HostHardwareInfo,
+    total_pc_ram_mb: u64,
+    host_reserve_cpu: u32,
+    host_reserve_ram_mb: u64,
+    host_reserve_gpu: u32,
+    auto_split_on_launch: bool,
+    egress_rx: Option<Receiver<(String, String)>>,
 
     // Quick Launch form + Specific Controls
     single_file_lock: bool,
@@ -214,6 +257,12 @@ impl AzezApp {
             idx += 1;
         }
 
+        let host_hw = detect_host_hardware();
+        let total_pc_ram_mb = host_hw.total_ram_mb;
+        let default_host_ram =
+            (total_pc_ram_mb / 3).clamp(2048, total_pc_ram_mb.saturating_sub(1024));
+        let initial_persona = DevicePersona::generate_random(GeoRegion::AutoRandom, None, 50);
+
         Self {
             view: ActiveView::QuickLaunch,
             logo_tex,
@@ -233,7 +282,22 @@ impl AzezApp {
             clone_instance_name: "Account 1".to_string(),
             clone_border_color: BorderColor::Cyan,
             clone_inject_userdata: true,
+            clone_isolation_mode: CloneIsolationMode::FullSandbox,
+            clone_region: GeoRegion::AutoRandom,
+            clone_proxy_url: String::new(),
+            clone_persona_preview: initial_persona,
+            clone_gpu_budget_pct: 50,
+            clone_shared_folder: initial_target.display().to_string(),
+            clone_strict_egress: false,
+            clone_restrict_to_folder: true,
             saved_instances: list_named_instances(),
+            host_hw,
+            total_pc_ram_mb,
+            host_reserve_cpu: 30,
+            host_reserve_ram_mb: default_host_ram,
+            host_reserve_gpu: 30,
+            auto_split_on_launch: true,
+            egress_rx: None,
             single_file_lock: initial_single_file,
             target_path: initial_target.display().to_string(),
             command: initial_command,
@@ -311,6 +375,74 @@ impl AzezApp {
         }
     }
 
+    /// Divides the remaining PC capacity (not reserved for the host PC) evenly across all
+    /// currently open instances and updates their Win32 Job Object quotas live in real time.
+    fn auto_split_all_instances(&mut self) {
+        let count = self.instances.len().max(1);
+        let (per_cpu, per_ram, per_gpu) = compute_auto_split(
+            self.host_reserve_cpu,
+            self.host_reserve_ram_mb,
+            self.host_reserve_gpu,
+            self.total_pc_ram_mb,
+            count,
+        );
+        self.cpu_rate_percent = per_cpu;
+        self.max_ram_mb = per_ram;
+        self.clone_gpu_budget_pct = per_gpu;
+
+        let mut updated = 0usize;
+        for inst in &mut self.instances {
+            inst.cpu_cap_pct = per_cpu;
+            inst.ram_cap_mb = per_ram;
+            inst.gpu_cap_pct = per_gpu;
+            if inst
+                .session
+                .update_limits(Some(per_ram), Some(per_cpu))
+                .is_ok()
+            {
+                updated += 1;
+            }
+        }
+        self.status_banner = Some((
+            format!(
+                "Auto-Split applied to {updated} instance(s): {per_cpu}% CPU, {per_ram} MB RAM, {per_gpu}% GPU each (Host reserved: {}% CPU, {} MB RAM).",
+                self.host_reserve_cpu, self.host_reserve_ram_mb
+            ),
+            EMERALD,
+        ));
+        self.persist_fleet_snapshot();
+    }
+
+    fn persist_fleet_snapshot(&self) {
+        let state = FleetStateFile {
+            reserve_cpu_pct: self.host_reserve_cpu,
+            reserve_ram_mb: self.host_reserve_ram_mb,
+            reserve_gpu_pct: self.host_reserve_gpu,
+            auto_split_enabled: self.auto_split_on_launch,
+            instances: self
+                .instances
+                .iter()
+                .map(|inst| FleetInstanceSnapshot {
+                    name: inst.label.clone(),
+                    pid: inst.last_tel.root_pid,
+                    mode: inst.isolation_mode.short_badge().to_string(),
+                    cpu_pct: inst.cpu_pct,
+                    cpu_cap_pct: inst.cpu_cap_pct,
+                    ram_mb: inst.ram_mb,
+                    ram_cap_mb: inst.ram_cap_mb,
+                    gpu_cap_pct: inst.gpu_cap_pct,
+                    egress: inst
+                        .verified_egress
+                        .clone()
+                        .or_else(|| inst.persona.as_ref().and_then(|p| p.proxy_url.clone()))
+                        .unwrap_or_else(|| "Direct".to_string()),
+                    shared_dir: inst.shared_folder.as_ref().map(|p| p.display().to_string()),
+                })
+                .collect(),
+        };
+        let _ = save_fleet_state(&state);
+    }
+
     fn launch_clone(&mut self) {
         let clean = self.clone_app_path.trim().trim_matches('"');
         if clean.is_empty() {
@@ -320,6 +452,60 @@ impl AzezApp {
             ));
             return;
         }
+
+        // If Auto-Split on Launch is enabled, compute the split including this new instance
+        let (cpu_cap, ram_cap, gpu_cap) = if self.auto_split_on_launch {
+            compute_auto_split(
+                self.host_reserve_cpu,
+                self.host_reserve_ram_mb,
+                self.host_reserve_gpu,
+                self.total_pc_ram_mb,
+                self.instances.len() + 1,
+            )
+        } else {
+            (
+                self.cpu_rate_percent,
+                self.max_ram_mb,
+                self.clone_gpu_budget_pct,
+            )
+        };
+
+        let mut persona = self.clone_persona_preview.clone();
+        persona.region = if self.clone_region == GeoRegion::AutoRandom {
+            persona.region
+        } else {
+            self.clone_region
+        };
+        persona.proxy_url = {
+            let t = self.clone_proxy_url.trim().to_string();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        };
+        persona.gpu_budget_percent = gpu_cap;
+
+        let shared_folder = {
+            let s = self
+                .clone_shared_folder
+                .trim()
+                .trim_matches('"')
+                .to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(s))
+            }
+        };
+
+        let effective_mode = if self.clone_restrict_to_folder {
+            CloneIsolationMode::FullSandbox
+        } else {
+            CloneIsolationMode::HardwareMaskingOnly
+        };
+        self.clone_isolation_mode = effective_mode;
+
         let cfg = CloneInstanceConfig {
             app_path: PathBuf::from(clean),
             instance_name: self.clone_instance_name.trim().to_string(),
@@ -327,8 +513,13 @@ impl AzezApp {
             border_color: self.clone_border_color,
             network_mode: NetworkMode::FullMonitored,
             inject_chromium_user_data_dir: self.clone_inject_userdata,
-            max_ram_mb: Some(self.max_ram_mb),
-            cpu_rate_percent: Some(self.cpu_rate_percent),
+            max_ram_mb: Some(ram_cap),
+            cpu_rate_percent: Some(cpu_cap),
+            isolation_mode: effective_mode,
+            persona: Some(persona.clone()),
+            shared_folder: shared_folder.clone(),
+            strict_egress: self.clone_strict_egress,
+            restrict_to_single_folder: self.clone_restrict_to_folder,
         };
 
         let clean_name = normalize_instance_name(&self.clone_instance_name);
@@ -336,12 +527,14 @@ impl AzezApp {
             name: clean_name.clone(),
             command: clean.to_string(),
             args: Vec::new(),
-            workspace_path: PathBuf::from(clean)
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(".")),
-            max_ram_mb: self.max_ram_mb,
-            cpu_rate_percent: self.cpu_rate_percent,
+            workspace_path: shared_folder.clone().unwrap_or_else(|| {
+                PathBuf::from(clean)
+                    .parent()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("."))
+            }),
+            max_ram_mb: ram_cap,
+            cpu_rate_percent: cpu_cap,
             network_mode: NetworkMode::FullMonitored,
             border_color: self.clone_border_color,
         });
@@ -357,15 +550,43 @@ impl AzezApp {
                     .to_string();
                 let label = format!("@{clean_name} | {app_stem}");
                 let id = sess.session_id.clone();
-                let tracked =
-                    TrackedInstance::new(label.clone(), "Clone", self.clone_border_color, sess);
+                let tracked = TrackedInstance::new(
+                    label.clone(),
+                    "Clone",
+                    self.clone_border_color,
+                    sess,
+                    cpu_cap,
+                    ram_cap,
+                    gpu_cap,
+                    self.clone_isolation_mode,
+                    Some(persona.clone()),
+                    shared_folder,
+                    self.clone_strict_egress,
+                );
                 self.instances.push(tracked);
                 self.selected_instance_id = Some(id);
                 self.saved_instances = list_named_instances();
-                self.status_banner = Some((
-                    format!("Launched {label} in its own isolated window."),
-                    EMERALD,
-                ));
+                self.persist_fleet_snapshot();
+                if self.auto_split_on_launch && self.instances.len() > 1 {
+                    self.auto_split_all_instances();
+                } else {
+                    self.status_banner = Some((
+                        format!(
+                            "Launched {label} [{} | Host: {} | MAC: {} | {}].",
+                            self.clone_isolation_mode.short_badge(),
+                            persona.hostname,
+                            persona.virtual_mac,
+                            persona.region.label()
+                        ),
+                        EMERALD,
+                    ));
+                }
+                // Generate a fresh unique persona for the next instance automatically
+                self.clone_persona_preview = DevicePersona::generate_random(
+                    self.clone_region,
+                    None,
+                    self.clone_gpu_budget_pct,
+                );
             }
             Ok(Err(e)) => self.status_banner = Some((format!("Launch failed: {e}"), CRIMSON)),
             Err(_) => self.status_banner = Some(("Launch aborted safely.".to_string(), CRIMSON)),
@@ -460,9 +681,22 @@ impl AzezApp {
                 } else {
                     BorderColor::Crimson
                 };
-                let tracked = TrackedInstance::new(label.clone(), "Sandbox", border, sess);
+                let tracked = TrackedInstance::new(
+                    label.clone(),
+                    "Sandbox",
+                    border,
+                    sess,
+                    self.cpu_rate_percent,
+                    self.max_ram_mb,
+                    100,
+                    CloneIsolationMode::FullSandbox,
+                    None,
+                    None,
+                    false,
+                );
                 self.instances.push(tracked);
                 self.selected_instance_id = Some(id);
+                self.persist_fleet_snapshot();
                 self.status_banner = Some((format!("{label} started in {ms}ms."), EMERALD));
             }
             Err(err) => self.status_banner = Some((format!("Launch failed: {err}"), CRIMSON)),
@@ -475,6 +709,16 @@ impl AzezApp {
             if let Ok(apps) = rx.try_recv() {
                 self.indexed_apps = apps;
                 self.apps_rx = None;
+            }
+        }
+        // Receive background Egress IP verification result
+        if let Some(rx) = &self.egress_rx {
+            if let Ok((inst_id, summary)) = rx.try_recv() {
+                if let Some(inst) = self.instances.iter_mut().find(|i| i.id == inst_id) {
+                    inst.verified_egress = Some(summary.clone());
+                }
+                self.status_banner = Some((summary, CYAN));
+                self.egress_rx = None;
             }
         }
 
@@ -685,12 +929,17 @@ impl eframe::App for AzezApp {
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 nav_item(ui, &mut self.view, ActiveView::QuickLaunch, "Quick Launch");
-                nav_item(ui, &mut self.view, ActiveView::Telemetry, "Live Telemetry");
+                nav_item(
+                    ui,
+                    &mut self.view,
+                    ActiveView::Telemetry,
+                    "Performance & Split",
+                );
                 nav_item(
                     ui,
                     &mut self.view,
                     ActiveView::AuditFeed,
-                    "Audit & Honeypot",
+                    "Activity & Security",
                 );
                 nav_item(
                     ui,
@@ -924,11 +1173,14 @@ impl AzezApp {
             ui.add(egui::Slider::new(&mut self.cpu_rate_percent, 10..=100).show_value(false));
 
             ui.add_space(6.0);
-            ui.label(RichText::new("Hardware Permissions (Sandbox)").size(11.5).color(TEXT_SECONDARY));
-            ui.checkbox(&mut self.allow_webcam, "Allow Webcam");
-            ui.checkbox(&mut self.allow_microphone, "Allow Microphone");
-            ui.checkbox(&mut self.allow_location, "Allow GPS Location");
-            ui.checkbox(&mut self.allow_localhost_loopback, "Allow Localhost Loopback (127.0.0.1)");
+            egui::CollapsingHeader::new("Advanced Permissions")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.checkbox(&mut self.allow_webcam, "Allow Camera");
+                    ui.checkbox(&mut self.allow_microphone, "Allow Microphone");
+                    ui.checkbox(&mut self.allow_location, "Allow Location");
+                    ui.checkbox(&mut self.allow_localhost_loopback, "Allow Local PC Connections");
+                });
 
             ui.add_space(6.0);
             ui.label(
@@ -970,11 +1222,7 @@ impl AzezApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Instance Name:").color(TEXT_SECONDARY));
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.clone_instance_name).desired_width(160.0),
-                );
-                ui.checkbox(
-                    &mut self.clone_inject_userdata,
-                    "Separate browser/Electron profile",
+                    egui::TextEdit::singleline(&mut self.clone_instance_name).desired_width(180.0),
                 );
             });
 
@@ -985,6 +1233,112 @@ impl AzezApp {
                     ui.selectable_value(&mut self.clone_border_color, color, color.label());
                 }
             });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.checkbox(
+                &mut self.clone_restrict_to_folder,
+                "Restrict instance access to one folder",
+            );
+            if self.clone_restrict_to_folder {
+                ui.label(
+                    RichText::new("    Only lets this instance see and edit the folder below — everything else on your PC is blocked. Pick the same folder on 2 instances to let them share files without seeing each other.")
+                        .size(11.5)
+                        .color(EMERALD),
+                );
+            } else {
+                ui.label(
+                    RichText::new("    Off: separates accounts, logins, and device identity only (normal access to your PC folders remains open).")
+                        .size(11.5)
+                        .color(AMBER),
+                );
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.clone_shared_folder)
+                        .desired_width(ui.available_width() - 165.0)
+                        .hint_text("Allowed folder (only folder this instance can see)..."),
+                );
+                if ui.button("Pick Folder...").clicked() {
+                    if let Some(p) = pick_folder() {
+                        self.clone_shared_folder = p.display().to_string();
+                    }
+                }
+                if ui.button("Clear").clicked() {
+                    self.clone_shared_folder.clear();
+                }
+            });
+
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Location:").color(TEXT_SECONDARY));
+                egui::ComboBox::from_id_salt("clone_region_combo")
+                    .selected_text(self.clone_region.label())
+                    .show_ui(ui, |ui| {
+                        for &reg in GeoRegion::ALL {
+                            if ui
+                                .selectable_value(&mut self.clone_region, reg, reg.label())
+                                .changed()
+                            {
+                                self.clone_persona_preview = DevicePersona::generate_random(
+                                    reg,
+                                    None,
+                                    self.clone_gpu_budget_pct,
+                                );
+                            }
+                        }
+                    });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.clone_proxy_url)
+                        .desired_width(210.0)
+                        .hint_text("Optional proxy address (for different IP)"),
+                );
+                ui.checkbox(&mut self.clone_strict_egress, "Block direct IP if proxy drops");
+            });
+
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new("Advanced Instance Settings")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Device Name: {}  |  Virtual Address: {}",
+                                self.clone_persona_preview.hostname,
+                                self.clone_persona_preview.virtual_mac,
+                            ))
+                            .monospace()
+                            .size(11.0)
+                            .color(CYAN),
+                        );
+                        if ui.small_button("New Device ID").clicked() {
+                            self.clone_persona_preview = DevicePersona::generate_random(
+                                self.clone_region,
+                                None,
+                                self.clone_gpu_budget_pct,
+                            );
+                        }
+                    });
+                    ui.checkbox(
+                        &mut self.clone_inject_userdata,
+                        "Keep separate browser & app profile",
+                    );
+                    ui.checkbox(
+                        &mut self.auto_split_on_launch,
+                        "Automatically split remaining PC power when launching",
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Graphics (GPU) Limit:").size(11.5).color(TEXT_SECONDARY));
+                        ui.add(
+                            egui::Slider::new(&mut self.clone_gpu_budget_pct, 0..=100)
+                                .suffix("%")
+                                .step_by(5.0),
+                        );
+                    });
+                });
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -1003,43 +1357,76 @@ impl AzezApp {
                 {
                     self.launch_clone();
                 }
-                if ui.button("Create Desktop Shortcut").clicked() {
-                    let app = PathBuf::from(self.clone_app_path.trim().trim_matches('"'));
-                    let exe = std::env::current_exe()
-                        .map(|e| {
-                            let cli = e.with_file_name("azez.exe");
-                            if cli.exists() {
-                                cli
-                            } else {
-                                e
-                            }
-                        })
-                        .unwrap_or_else(|_| PathBuf::from("azez.exe"));
-                    let stem = app.file_stem().and_then(|s| s.to_str()).unwrap_or("App");
-                    let spec = ShortcutSpec {
-                        name: format!("{stem}-{}", self.clone_instance_name.trim()),
-                        target_exe: exe,
-                        arguments: format!(
-                            r#"clone "{}" --instance "{}" --border-color {}"#,
+                if ui.button("Add Desktop Shortcut").clicked() {
+                    let clean_app = self.clone_app_path.trim().trim_matches('"');
+                    if clean_app.is_empty() {
+                        self.status_banner = Some((
+                            "Pick an application first to create a Desktop shortcut.".to_string(),
+                            AMBER,
+                        ));
+                    } else {
+                        let app = PathBuf::from(clean_app);
+                        let exe = std::env::current_exe()
+                            .map(|e| {
+                                let azz = e.with_file_name("azz.exe");
+                                if azz.exists() {
+                                    azz
+                                } else {
+                                    let cli = e.with_file_name("azez.exe");
+                                    if cli.exists() { cli } else { e }
+                                }
+                            })
+                            .unwrap_or_else(|_| PathBuf::from("azz.exe"));
+                        let stem = app.file_stem().and_then(|s| s.to_str()).unwrap_or("App");
+                        let mode_flag = if self.clone_restrict_to_folder {
+                            "full"
+                        } else {
+                            "mask"
+                        };
+                        let mut args_str = format!(
+                            r#"clone "{}" --instance "{}" --border-color {} --mode {}"#,
                             app.display(),
                             self.clone_instance_name.trim(),
-                            self.clone_border_color.label().to_lowercase()
-                        ),
-                        working_dir: app
-                            .parent()
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| PathBuf::from(".")),
-                        description: format!("AzezDefender Instance: {stem}"),
-                        icon_path: Some(app),
-                        output_dir: desktop_dir(),
-                    };
-                    match create_windows_shortcut(&spec) {
-                        Ok(p) => {
-                            self.status_banner =
-                                Some((format!("Shortcut saved: {}", p.display()), EMERALD))
+                            self.clone_border_color.label().to_lowercase(),
+                            mode_flag,
+                        );
+                        let sf = self.clone_shared_folder.trim().trim_matches('"');
+                        if !sf.is_empty() {
+                            args_str.push_str(&format!(r#" --shared-dir "{sf}""#));
                         }
-                        Err(e) => {
-                            self.status_banner = Some((format!("Shortcut error: {e}"), CRIMSON))
+                        let prx = self.clone_proxy_url.trim();
+                        if !prx.is_empty() {
+                            args_str.push_str(&format!(r#" --proxy "{prx}""#));
+                            if self.clone_strict_egress {
+                                args_str.push_str(" --strict-egress");
+                            }
+                        }
+                        let spec = ShortcutSpec {
+                            name: format!("{stem} ({})", self.clone_instance_name.trim()),
+                            target_exe: exe,
+                            arguments: args_str,
+                            working_dir: app
+                                .parent()
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| PathBuf::from(".")),
+                            description: format!(
+                                "Launch {stem} ({}) isolated in AzezDefender",
+                                self.clone_instance_name.trim()
+                            ),
+                            icon_path: Some(app),
+                            output_dir: desktop_dir(),
+                        };
+                        match create_windows_shortcut(&spec) {
+                            Ok(p) => {
+                                self.status_banner = Some((
+                                    format!("Desktop shortcut added: {}", p.display()),
+                                    EMERALD,
+                                ))
+                            }
+                            Err(e) => {
+                                self.status_banner =
+                                    Some((format!("Shortcut error: {e}"), CRIMSON))
+                            }
                         }
                     }
                 }
@@ -1364,7 +1751,7 @@ impl AzezApp {
 
             ui.add_space(10.0);
             ui.label(
-                RichText::new("STATE LIFECYCLE")
+                RichText::new("MEMORY & HISTORY")
                     .size(11.0)
                     .strong()
                     .color(TEXT_MUTED),
@@ -1373,13 +1760,9 @@ impl AzezApp {
                 ui.selectable_value(
                     &mut self.persistent_state,
                     false,
-                    "Auto-Burn (--burn · Disposable VFS)",
+                    "Temporary (Wipe on Close)",
                 );
-                ui.selectable_value(
-                    &mut self.persistent_state,
-                    true,
-                    "Persistent State (@instance)",
-                );
+                ui.selectable_value(&mut self.persistent_state, true, "Remember Account & Files");
                 if self.persistent_state {
                     ui.label(RichText::new("@").monospace().color(EMERALD));
                     ui.add(
@@ -1392,83 +1775,64 @@ impl AzezApp {
 
             ui.add_space(10.0);
             ui.label(
-                RichText::new("NETWORK MODE")
+                RichText::new("INTERNET ACCESS")
                     .size(11.0)
                     .strong()
                     .color(TEXT_MUTED),
             );
             ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut self.network_mode,
-                    NetworkMode::None,
-                    "No Internet (Air-Gapped)",
-                );
+                ui.selectable_value(&mut self.network_mode, NetworkMode::None, "No Internet");
                 ui.selectable_value(
                     &mut self.network_mode,
                     NetworkMode::Allowlist,
-                    "AI APIs Only",
+                    "AI Services Only",
                 );
                 ui.selectable_value(
                     &mut self.network_mode,
                     NetworkMode::FullMonitored,
-                    "Full Internet (Monitored)",
+                    "Full Internet",
                 );
             });
 
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("KERNEL ISOLATION CONTROLS")
-                    .size(11.0)
-                    .strong()
-                    .color(TEXT_MUTED),
-            );
-
-            ui.checkbox(
-                &mut self.safe_preview_copy,
-                "Shadow Copy-on-Write (-s · Review Changes Before Saving)",
-            );
-            ui.label(
-                RichText::new("    Stages your folder to a temporary copy so you can Accept or Discard file edits after exit (max 256 MB).")
-                    .size(11.5)
-                    .color(TEXT_MUTED),
-            );
-
-            ui.checkbox(
-                &mut self.decoy_trap_enabled,
-                "Decoy File Trap (Credential Theft Detection)",
-            );
-            ui.label(
-                RichText::new("    Plants canary .aws / .ssh files inside the sandbox VFS and fires a TRIPWIRE alert if accessed.")
-                    .size(11.5)
-                    .color(TEXT_MUTED),
-            );
-
-            ui.checkbox(&mut self.block_dynamic_code, "Block Dynamic Code Generation");
-            ui.label(
-                RichText::new("    Enforces ACG mitigation to block JIT/shellcode allocation (leave off for Python, Node.js, and browsers).")
-                    .size(11.5)
-                    .color(TEXT_MUTED),
-            );
-
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.allow_webcam, "Allow Webcam");
-                ui.checkbox(&mut self.allow_microphone, "Allow Microphone");
-                ui.checkbox(&mut self.allow_location, "Allow Location");
-                ui.checkbox(&mut self.allow_localhost_loopback, "Allow Localhost (127.0.0.1)");
-            });
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new("Advanced Protection Options")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.checkbox(
+                        &mut self.safe_preview_copy,
+                        "Preview changes before saving to your real folder",
+                    );
+                    ui.checkbox(
+                        &mut self.decoy_trap_enabled,
+                        "Alert if app tries to steal saved passwords or keys",
+                    );
+                    ui.checkbox(
+                        &mut self.block_dynamic_code,
+                        "Block dynamic code generation in memory",
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.allow_webcam, "Allow Camera");
+                        ui.checkbox(&mut self.allow_microphone, "Allow Microphone");
+                        ui.checkbox(&mut self.allow_location, "Allow Location");
+                        ui.checkbox(
+                            &mut self.allow_localhost_loopback,
+                            "Allow Local PC Connections",
+                        );
+                    });
+                });
 
             ui.add_space(12.0);
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("Launch Isolated Sandbox")
+                        RichText::new("Launch Isolated")
                             .size(14.5)
                             .strong()
                             .color(TEXT_PRIMARY),
                     )
                     .fill(CRIMSON)
-                    .min_size(Vec2::new(220.0, 42.0)),
+                    .min_size(Vec2::new(200.0, 42.0)),
                 )
                 .clicked()
             {
@@ -1547,25 +1911,351 @@ impl AzezApp {
     }
 
     fn render_telemetry_view(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Live Sandbox Telemetry").size(22.0).strong());
         ui.label(
-            RichText::new("Real-time CPU, RAM, and Disk I/O graphs, active PIDs, active kernel TCP sockets, and instant Freeze / Kill controls.")
+            RichText::new("Live Sandbox Telemetry & Resource Splitter")
+                .size(22.0)
+                .strong(),
+        );
+        ui.label(
+            RichText::new("Track live CPU, RAM, and Disk I/O across all cloned instances, reserve capacity for your main PC, and auto-split remaining resources in 1 click.")
                 .size(13.0)
                 .color(TEXT_SECONDARY),
         );
+        ui.add_space(12.0);
+
+        // Host PC Reserve & 1-Click Auto-Split Resource Pool Card
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "HOST PC RESERVE & AUTO-SPLIT POOL ({} CORES | {} MB RAM | {} · {} MB VRAM)",
+                        self.host_hw.logical_cores,
+                        self.total_pc_ram_mb,
+                        self.host_hw.gpu_name,
+                        self.host_hw.total_vram_mb
+                    ))
+                    .size(11.0)
+                    .strong()
+                    .color(TEXT_MUTED),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.checkbox(&mut self.auto_split_on_launch, "Auto-Split on Launch");
+                });
+            });
+            ui.add_space(6.0);
+
+            // Visual Dual Allocation Bar: [Main PC Reserved] vs [Sandbox Pool]
+            let res_frac = (self.host_reserve_cpu as f32 / 100.0).clamp(0.05, 0.95);
+            let (bar_rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), egui::Sense::hover());
+            let split_x = bar_rect.left() + bar_rect.width() * res_frac;
+            let left_rect =
+                egui::Rect::from_min_max(bar_rect.min, egui::pos2(split_x, bar_rect.bottom()));
+            let right_rect =
+                egui::Rect::from_min_max(egui::pos2(split_x, bar_rect.top()), bar_rect.max);
+            ui.painter()
+                .rect_filled(left_rect, CornerRadius::same(4), CYAN_TINT);
+            ui.painter()
+                .rect_filled(right_rect, CornerRadius::same(4), EMERALD_TINT);
+            ui.painter().rect_stroke(
+                bar_rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0, BORDER_HAIRLINE),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                left_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!(
+                    "Main PC: {}% CPU / {:.1} GB",
+                    self.host_reserve_cpu,
+                    self.host_reserve_ram_mb as f64 / 1024.0
+                ),
+                egui::FontId::proportional(10.0),
+                CYAN,
+            );
+            ui.painter().text(
+                right_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!(
+                    "Sandbox Pool: {}% CPU / {:.1} GB",
+                    100u32.saturating_sub(self.host_reserve_cpu),
+                    self.total_pc_ram_mb.saturating_sub(self.host_reserve_ram_mb) as f64 / 1024.0
+                ),
+                egui::FontId::proportional(10.0),
+                EMERALD,
+            );
+            ui.add_space(6.0);
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Reserve CPU for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.add(
+                    egui::Slider::new(&mut self.host_reserve_cpu, 10..=90)
+                        .suffix("%"),
+                );
+                ui.add_space(10.0);
+                ui.label(RichText::new("Reserve GPU for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.add(
+                    egui::Slider::new(&mut self.host_reserve_gpu, 0..=100)
+                        .suffix("%"),
+                );
+            });
+            ui.horizontal(|ui| {
+                let max_res = self.total_pc_ram_mb.saturating_sub(512).max(1024);
+                ui.label(RichText::new("Reserve RAM for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.add(
+                    egui::Slider::new(&mut self.host_reserve_ram_mb, 1024..=max_res)
+                        .suffix(" MB"),
+                );
+            });
+
+            let avail_cpu = 100u32.saturating_sub(self.host_reserve_cpu);
+            let avail_ram = self.total_pc_ram_mb.saturating_sub(self.host_reserve_ram_mb);
+            let avail_gpu = 100u32.saturating_sub(self.host_reserve_gpu);
+            let n_open = self.instances.len();
+            let (per_cpu, per_ram, per_gpu) = compute_auto_split(
+                self.host_reserve_cpu,
+                self.host_reserve_ram_mb,
+                self.host_reserve_gpu,
+                self.total_pc_ram_mb,
+                n_open,
+            );
+
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Remaining Pool: {avail_cpu}% CPU | {avail_ram} MB RAM | {avail_gpu}% GPU   ->   Per Instance ({}): {per_cpu}% CPU | {per_ram} MB RAM | {per_gpu}% GPU",
+                        n_open.max(1)
+                    ))
+                    .monospace()
+                    .size(11.0)
+                    .color(CYAN),
+                );
+            });
+
+            ui.add_space(6.0);
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(format!(
+                            "Auto-Split Remaining Across All Open Instances ({n_open})"
+                        ))
+                        .size(12.5)
+                        .strong()
+                        .color(Color32::BLACK),
+                    )
+                    .fill(EMERALD)
+                    .min_size(Vec2::new(300.0, 32.0)),
+                )
+                .clicked()
+            {
+                self.auto_split_all_instances();
+            }
+        });
+
         ui.add_space(12.0);
 
         if self.instances.is_empty() {
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("No active sandbox instances running. Launch one from Quick Launch or Instances & Clones to inspect live telemetry.")
+                    RichText::new("No active instances running yet. Launch one or more cloned instances to compare live CPU/RAM/GPU and adjust limits in real time.")
                         .color(TEXT_SECONDARY),
                 );
             });
             return;
         }
 
+        // Combined Multi-Instance Live CPU Comparison Graph
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(format!(
+                    "MULTI-INSTANCE LIVE CPU TRACKER ({} ACTIVE)",
+                    self.instances.len()
+                ))
+                .size(11.0)
+                .strong()
+                .color(TEXT_MUTED),
+            );
+            let palette = [
+                CYAN,
+                EMERALD,
+                AMBER,
+                CRIMSON,
+                Color32::from_rgb(168, 85, 247),
+            ];
+            Plot::new("multi_instance_cpu_plot")
+                .height(130.0)
+                .legend(egui_plot::Legend::default())
+                .allow_drag(false)
+                .allow_zoom(false)
+                .allow_scroll(false)
+                .show(ui, |plot_ui| {
+                    for (idx, inst) in self.instances.iter().enumerate() {
+                        let pts: PlotPoints = inst.cpu_history.iter().copied().collect();
+                        let col = palette[idx % palette.len()];
+                        plot_ui.line(Line::new(pts).name(&inst.label).color(col).width(2.0));
+                    }
+                });
+
+            ui.add_space(8.0);
+            // Per-instance live quota rows
+            let mut apply_idx: Option<(usize, u32, u64)> = None;
+            let mut verify_idx: Option<(String, Option<String>)> = None;
+            let mut freeze_idx: Option<usize> = None;
+            let mut kill_idx: Option<usize> = None;
+            let max_inst_ram = self.total_pc_ram_mb.max(4096);
+
+            for (idx, inst) in self.instances.iter_mut().enumerate() {
+                let col = palette[idx % palette.len()];
+                egui::Frame::new()
+                    .fill(BG_CARD_HOVER)
+                    .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(&inst.label).strong().size(12.5).color(col));
+                            status_pill(
+                                ui,
+                                inst.isolation_mode.short_badge(),
+                                if inst.isolation_mode == CloneIsolationMode::FullSandbox {
+                                    EMERALD
+                                } else {
+                                    CYAN
+                                },
+                                BG_CARD,
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Live: {:.1}% CPU | {:.1} MB RAM",
+                                    inst.cpu_pct, inst.ram_mb
+                                ))
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT_PRIMARY),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Kill").clicked() {
+                                        kill_idx = Some(idx);
+                                    }
+                                    let fl = if inst.last_tel.job.frozen {
+                                        "Resume"
+                                    } else {
+                                        "Freeze"
+                                    };
+                                    if ui.small_button(fl).clicked() {
+                                        freeze_idx = Some(idx);
+                                    }
+                                },
+                            );
+                        });
+                        if let Some(ref p) = inst.persona {
+                            let proxy_lbl = p.proxy_url.as_deref().unwrap_or("Direct");
+                            let ks_lbl = if inst.strict_egress {
+                                " [Kill-Switch ON]"
+                            } else {
+                                ""
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Device: {} | MAC: {} | Region: {} | Proxy: {}{}",
+                                        p.hostname,
+                                        p.virtual_mac,
+                                        p.region.label(),
+                                        proxy_lbl,
+                                        ks_lbl
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(TEXT_SECONDARY),
+                                );
+                                if ui.small_button("Verify Egress IP").clicked() {
+                                    verify_idx = Some((inst.id.clone(), p.proxy_url.clone()));
+                                }
+                                if let Some(ref verified) = inst.verified_egress {
+                                    status_pill(ui, verified, EMERALD, EMERALD_TINT);
+                                }
+                            });
+                        }
+                        if let Some(ref sf) = inst.shared_folder {
+                            ui.label(
+                                RichText::new(format!("Shared Folder: {}", sf.display()))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(EMERALD),
+                            );
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("CPU:").size(11.0).color(TEXT_MUTED));
+                            ui.add(egui::Slider::new(&mut inst.cpu_cap_pct, 5..=100).suffix("%"));
+                            ui.label(RichText::new("RAM:").size(11.0).color(TEXT_MUTED));
+                            ui.add(
+                                egui::Slider::new(&mut inst.ram_cap_mb, 256..=max_inst_ram)
+                                    .suffix(" MB"),
+                            );
+                            ui.label(RichText::new("GPU:").size(11.0).color(TEXT_MUTED));
+                            ui.add(egui::Slider::new(&mut inst.gpu_cap_pct, 0..=100).suffix("%"));
+                            if ui.small_button("Apply Limits").clicked() {
+                                apply_idx = Some((idx, inst.cpu_cap_pct, inst.ram_cap_mb));
+                            }
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+
+            if let Some((inst_id, proxy_opt)) = verify_idx {
+                let (tx, rx) = mpsc::channel();
+                self.egress_rx = Some(rx);
+                self.status_banner = Some(("Probing instance egress IP...".to_string(), CYAN));
+                std::thread::spawn(move || {
+                    let res = verify_egress_ip(proxy_opt.as_deref());
+                    let _ = tx.send((inst_id, res.summary));
+                });
+            }
+            if let Some((idx, cpu, ram)) = apply_idx {
+                if let Some(inst) = self.instances.get(idx) {
+                    match inst.session.update_limits(Some(ram), Some(cpu)) {
+                        Ok(()) => {
+                            self.status_banner = Some((
+                                format!(
+                                    "Updated {} live limits to {cpu}% CPU / {ram} MB RAM.",
+                                    inst.label
+                                ),
+                                EMERALD,
+                            ));
+                        }
+                        Err(e) => {
+                            self.status_banner =
+                                Some((format!("Quota update error: {e}"), CRIMSON));
+                        }
+                    }
+                }
+            }
+            if let Some(idx) = freeze_idx {
+                if let Some(inst) = self.instances.get_mut(idx) {
+                    if inst.last_tel.job.frozen {
+                        let _ = inst.session.resume();
+                    } else {
+                        let _ = inst.session.freeze();
+                    }
+                }
+            }
+            if let Some(idx) = kill_idx {
+                let inst = self.instances.remove(idx);
+                let _ = inst.session.kill();
+                self.selected_instance_id = self.instances.first().map(|i| i.id.clone());
+            }
+        });
+
+        ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             for inst in &self.instances {
                 let selected = self.selected_instance_id.as_deref() == Some(inst.id.as_str());

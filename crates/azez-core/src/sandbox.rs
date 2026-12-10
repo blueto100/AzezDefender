@@ -198,6 +198,12 @@ impl SandboxSession {
                     let _ = dacl_guard.grant_directory_rw(&p, ac.psid());
                 }
             }
+            if let Some(shared_dir) = config.extra_env.get("AZEZ_SHARED_DIR") {
+                let p = PathBuf::from(shared_dir);
+                if p.exists() {
+                    let _ = dacl_guard.grant_directory_rw(&p, ac.psid());
+                }
+            }
 
             // Mount requested toolchains and extra read-only directories Read & Execute ONLY
             let mut rx_roots = collect_toolchain_roots(&config.toolchains);
@@ -228,13 +234,31 @@ impl SandboxSession {
             }
         }
 
-        // 5. Network Firewall Guard
-        let firewall_guard = FirewallGuard::apply(
-            &session_id,
-            &sid_label,
-            config.network_mode,
-            &config.allowlist_domains,
-        )?;
+        // 5. Network Firewall Guard (or Strict Proxy Kill-Switch when `--strict-egress` is armed)
+        let firewall_guard = if config
+            .extra_env
+            .get("AZEZ_STRICT_EGRESS")
+            .map(String::as_str)
+            == Some("1")
+        {
+            if let Some(proxy_url) = config.extra_env.get("HTTPS_PROXY") {
+                FirewallGuard::apply_proxy_killswitch(&session_id, &sid_label, proxy_url)?
+            } else {
+                FirewallGuard::apply(
+                    &session_id,
+                    &sid_label,
+                    config.network_mode,
+                    &config.allowlist_domains,
+                )?
+            }
+        } else {
+            FirewallGuard::apply(
+                &session_id,
+                &sid_label,
+                config.network_mode,
+                &config.allowlist_domains,
+            )?
+        };
         audit.push(
             AuditEventKind::Network,
             None,
@@ -410,6 +434,31 @@ impl SandboxSession {
             .map(|j| j.query_telemetry().active_pids)
             .unwrap_or_default();
         apply_border_color_to_pids(&pids, color)
+    }
+
+    /// Dynamically updates this running sandbox's RAM and CPU hard caps in real time.
+    pub fn update_limits(
+        &self,
+        max_ram_mb: Option<u64>,
+        cpu_rate_percent: Option<u32>,
+    ) -> Result<()> {
+        if let Ok(job) = self.job.lock() {
+            job.update_limits(max_ram_mb, cpu_rate_percent)?;
+        }
+        self.audit.push(
+            AuditEventKind::System,
+            None,
+            format!(
+                "Updated live quotas: RAM={} MB, CPU={}%",
+                max_ram_mb
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "auto".into()),
+                cpu_rate_percent
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "100".into()),
+            ),
+        );
+        Ok(())
     }
 
     /// Applies a specific DWM border color override to all visible windows in this sandbox.
@@ -1012,5 +1061,98 @@ mod tests {
         );
         let _ = s1.kill();
         let _ = s2.kill();
+    }
+
+    #[test]
+    fn two_appcontainers_share_rw_folder_while_mutually_blind_and_refcount_rollback() {
+        let base = std::env::temp_dir().join(format!(
+            "azez_shared_refcnt_{}",
+            &Uuid::new_v4().to_string()[..8]
+        ));
+        let vault_a = base.join("vault_a");
+        let vault_b = base.join("vault_b");
+        let shared = base.join("shared_data");
+        std::fs::create_dir_all(&vault_a).unwrap();
+        std::fs::create_dir_all(&vault_b).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+
+        let mut env_a = std::collections::BTreeMap::new();
+        env_a.insert("AZEZ_SHARED_DIR".to_string(), shared.display().to_string());
+        let mut env_b = std::collections::BTreeMap::new();
+        env_b.insert("AZEZ_SHARED_DIR".to_string(), shared.display().to_string());
+
+        let script_a = vault_a.join("run_a.cmd");
+        std::fs::write(
+            &script_a,
+            format!(
+                "@echo off\r\necho FROM_A > \"{}\"\r\n",
+                shared.join("a.txt").display()
+            ),
+        )
+        .unwrap();
+
+        let script_b = vault_b.join("run_b.cmd");
+        std::fs::write(
+            &script_b,
+            format!(
+                "@echo off\r\necho FROM_B > \"{}\"\r\nping -n 3 127.0.0.1 >nul\r\necho B_SURVIVED_A_EXIT > \"{}\"\r\n",
+                shared.join("b.txt").display(),
+                shared.join("b_after_a.txt").display()
+            ),
+        )
+        .unwrap();
+
+        let cfg_a = SandboxConfig {
+            target: TargetScope::Directory(vault_a.clone()),
+            command: "cmd.exe".to_string(),
+            args: vec!["/c".to_string(), "run_a.cmd".to_string()],
+            honeypot_enabled: false,
+            extra_env: env_a,
+            ..Default::default()
+        };
+        let cfg_b = SandboxConfig {
+            target: TargetScope::Directory(vault_b.clone()),
+            command: "cmd.exe".to_string(),
+            args: vec!["/c".to_string(), "run_b.cmd".to_string()],
+            honeypot_enabled: false,
+            extra_env: env_b,
+            ..Default::default()
+        };
+
+        let sess_a = SandboxSession::launch(cfg_a).expect("launch probe A");
+        let sess_b = SandboxSession::launch(cfg_b).expect("launch probe B");
+
+        assert_ne!(
+            sess_a.appcontainer_sid(),
+            sess_b.appcontainer_sid(),
+            "Each instance must run under its own AppContainer SID"
+        );
+
+        let _ = sess_a.wait(Some(Duration::from_secs(5)));
+        drop(sess_a);
+
+        let _ = sess_b.wait(Some(Duration::from_secs(6)));
+        drop(sess_b);
+
+        assert!(
+            std::fs::read_to_string(shared.join("a.txt"))
+                .unwrap_or_default()
+                .contains("FROM_A"),
+            "Probe A must write to shared folder"
+        );
+        assert!(
+            std::fs::read_to_string(shared.join("b.txt"))
+                .unwrap_or_default()
+                .contains("FROM_B"),
+            "Probe B must write to shared folder"
+        );
+        assert!(
+            std::fs::read_to_string(shared.join("b_after_a.txt"))
+                .unwrap_or_default()
+                .contains("B_SURVIVED_A_EXIT"),
+            "Dropping Probe A must NOT revoke Probe B's shared folder ACE"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

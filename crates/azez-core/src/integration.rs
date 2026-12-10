@@ -107,8 +107,23 @@ pub fn create_windows_shortcut(spec: &ShortcutSpec) -> Result<PathBuf> {
     Ok(lnk_path)
 }
 
-/// Returns the user's Windows Desktop directory.
+/// Returns the user's real Windows Desktop directory (resolves OneDrive Known Folder Move
+/// via `SHGetKnownFolderPath(FOLDERID_Desktop)` so shortcuts always appear on the visible Desktop).
 pub fn desktop_dir() -> PathBuf {
+    // SAFETY: `SHGetKnownFolderPath` allocates a wide string freed with `CoTaskMemFree`.
+    unsafe {
+        if let Ok(pwstr) = windows::Win32::UI::Shell::SHGetKnownFolderPath(
+            &windows::Win32::UI::Shell::FOLDERID_Desktop,
+            windows::Win32::UI::Shell::KNOWN_FOLDER_FLAG(0),
+            None,
+        ) {
+            let text = pwstr.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(pwstr.0.cast()));
+            if let Some(p) = text.filter(|s| !s.is_empty()) {
+                return PathBuf::from(p);
+            }
+        }
+    }
     dirs::desktop_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 

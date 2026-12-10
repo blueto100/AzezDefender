@@ -65,3 +65,15 @@
   - `cargo clippy --workspace --all-targets --offline -- -D warnings`: 0 warnings.
   - `cargo test --workspace --offline`: 29/29 passed.
   - Live `EnumChildWindows` docking verification confirmed both real Windows 11 `notepad.exe` and `charmap.exe` physically docked inside the Mini-OS host `HWND` with `WS_CLIPCHILDREN=True`.
+
+---
+
+## Milestone 10 — Multi-Instance Fleet Resource Splitter, Blind Shared-Folder Ref-Counted ACLs & Per-Instance Egress Isolation
+
+- **Host-Reserved Pool & Auto-Splitter (`crates/azez-core/src/fleet.rs`, `job.rs`, `persona.rs`):**
+  - Detects logical CPU cores, total physical RAM (`GlobalMemoryStatusEx`), and primary GPU VRAM budget/usage via Win32 DXGI (`CreateDXGIFactory1` -> `IDXGIAdapter3::QueryVideoMemoryInfo`).
+  - Added `FleetResourceManager` + live `SandboxJob::update_limits()` (`SetInformationJobObject`) + `azz fleet split` / `azz fleet top` + GUI dual `[Main PC Reserved]` vs. `[Sandbox Pool]` progress bar, multi-instance combined live CPU graph, and 1-click **Auto-Split Remaining Across Active Instances**.
+- **Blind Shared-Folder Collaboration (`--shared-dir` / `AZEZ_SHARED_DIR`):**
+  - Grants independent per-session AppContainer SIDs (`SID_A`, `SID_B`) R/W ACEs on `<shared_dir>` backed by `journal.json` while keeping each instance's VFS, cookies, and `\AppContainerNamedObjects\{SID}` 100% mutually blind. Dropping Instance A revokes only `SID_A`, leaving `SID_B` intact.
+- **Per-Instance Egress Proxy, DNS-Leak Shield & Kill-Switch (`azez-firewall`, `persona.rs`):**
+  - Injects `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` + Chromium `--proxy-server` & `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE localhost"`, optional AppContainer-SID-scoped `FirewallGuard::apply_proxy_killswitch` (`--strict-egress`), and per-instance **Verify Egress IP** probe.
