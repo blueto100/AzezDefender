@@ -134,6 +134,19 @@ impl TrackedInstance {
     }
 }
 
+struct CloneLaunchOutcome {
+    label: String,
+    border: BorderColor,
+    cpu_cap: u32,
+    ram_cap: u64,
+    gpu_cap: u32,
+    mode: CloneIsolationMode,
+    persona: DevicePersona,
+    shared_folder: Option<PathBuf>,
+    strict_egress: bool,
+    result: Result<SandboxSession, String>,
+}
+
 pub struct AzezApp {
     view: ActiveView,
     logo_tex: Option<TextureHandle>,
@@ -177,6 +190,7 @@ pub struct AzezApp {
     host_reserve_gpu: u32,
     auto_split_on_launch: bool,
     egress_rx: Option<Receiver<(String, String)>>,
+    clone_launch_rx: Option<Receiver<CloneLaunchOutcome>>,
 
     // Quick Launch form + Specific Controls
     single_file_lock: bool,
@@ -298,6 +312,7 @@ impl AzezApp {
             host_reserve_gpu: 30,
             auto_split_on_launch: true,
             egress_rx: None,
+            clone_launch_rx: None,
             single_file_lock: initial_single_file,
             target_path: initial_target.display().to_string(),
             command: initial_command,
@@ -539,58 +554,46 @@ impl AzezApp {
             border_color: self.clone_border_color,
         });
 
-        let res =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| launch_cloned_instance(cfg)));
-        match res {
-            Ok(Ok(sess)) => {
-                let app_stem = PathBuf::from(clean)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("App")
-                    .to_string();
-                let label = format!("@{clean_name} | {app_stem}");
-                let id = sess.session_id.clone();
-                let tracked = TrackedInstance::new(
-                    label.clone(),
-                    "Clone",
-                    self.clone_border_color,
-                    sess,
-                    cpu_cap,
-                    ram_cap,
-                    gpu_cap,
-                    self.clone_isolation_mode,
-                    Some(persona.clone()),
-                    shared_folder,
-                    self.clone_strict_egress,
-                );
-                self.instances.push(tracked);
-                self.selected_instance_id = Some(id);
-                self.saved_instances = list_named_instances();
-                self.persist_fleet_snapshot();
-                if self.auto_split_on_launch && self.instances.len() > 1 {
-                    self.auto_split_all_instances();
-                } else {
-                    self.status_banner = Some((
-                        format!(
-                            "Launched {label} [{} | Host: {} | MAC: {} | {}].",
-                            self.clone_isolation_mode.short_badge(),
-                            persona.hostname,
-                            persona.virtual_mac,
-                            persona.region.label()
-                        ),
-                        EMERALD,
-                    ));
-                }
-                // Generate a fresh unique persona for the next instance automatically
-                self.clone_persona_preview = DevicePersona::generate_random(
-                    self.clone_region,
-                    None,
-                    self.clone_gpu_budget_pct,
-                );
-            }
-            Ok(Err(e)) => self.status_banner = Some((format!("Launch failed: {e}"), CRIMSON)),
-            Err(_) => self.status_banner = Some(("Launch aborted safely.".to_string(), CRIMSON)),
-        }
+        let app_stem = PathBuf::from(clean)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("App")
+            .to_string();
+        let label = format!("@{clean_name} | {app_stem}");
+        let border = self.clone_border_color;
+        let strict_egress = self.clone_strict_egress;
+
+        // Run launch on a background thread so NTFS ACL setup or Electron startup NEVER freezes the GUI!
+        let (tx, rx) = mpsc::channel();
+        self.clone_launch_rx = Some(rx);
+        self.status_banner = Some((format!("Launching {label}..."), CYAN));
+
+        // Generate a fresh unique persona for the next instance automatically
+        self.clone_persona_preview =
+            DevicePersona::generate_random(self.clone_region, None, self.clone_gpu_budget_pct);
+
+        std::thread::spawn(move || {
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                launch_cloned_instance(cfg)
+            }));
+            let result = match res {
+                Ok(Ok(sess)) => Ok(sess),
+                Ok(Err(e)) => Err(format!("Launch failed: {e}")),
+                Err(_) => Err("Launch aborted safely.".to_string()),
+            };
+            let _ = tx.send(CloneLaunchOutcome {
+                label,
+                border,
+                cpu_cap,
+                ram_cap,
+                gpu_cap,
+                mode: effective_mode,
+                persona,
+                shared_folder,
+                strict_egress,
+                result,
+            });
+        });
     }
 
     fn launch_sandbox(&mut self) {
@@ -709,6 +712,50 @@ impl AzezApp {
             if let Ok(apps) = rx.try_recv() {
                 self.indexed_apps = apps;
                 self.apps_rx = None;
+            }
+        }
+        // Receive background clone launch completion (keeps UI 100% responsive)
+        if let Some(rx) = &self.clone_launch_rx {
+            if let Ok(outcome) = rx.try_recv() {
+                self.clone_launch_rx = None;
+                match outcome.result {
+                    Ok(sess) => {
+                        let id = sess.session_id.clone();
+                        let tracked = TrackedInstance::new(
+                            outcome.label.clone(),
+                            "Clone",
+                            outcome.border,
+                            sess,
+                            outcome.cpu_cap,
+                            outcome.ram_cap,
+                            outcome.gpu_cap,
+                            outcome.mode,
+                            Some(outcome.persona.clone()),
+                            outcome.shared_folder,
+                            outcome.strict_egress,
+                        );
+                        self.instances.push(tracked);
+                        self.selected_instance_id = Some(id);
+                        self.saved_instances = list_named_instances();
+                        self.persist_fleet_snapshot();
+                        if self.auto_split_on_launch && self.instances.len() > 1 {
+                            self.auto_split_all_instances();
+                        } else {
+                            self.status_banner = Some((
+                                format!(
+                                    "Launched {} [{} | {}].",
+                                    outcome.label,
+                                    outcome.mode.short_badge(),
+                                    outcome.persona.region.label()
+                                ),
+                                EMERALD,
+                            ));
+                        }
+                    }
+                    Err(msg) => {
+                        self.status_banner = Some((msg, CRIMSON));
+                    }
+                }
             }
         }
         // Receive background Egress IP verification result
@@ -2679,54 +2726,138 @@ impl AzezApp {
 
 fn handle_borderless_resize(ctx: &egui::Context) {
     let rect = ctx.screen_rect();
+
+    // Always draw a crisp visible bottom-right resize grip on the Foreground layer
+    let grip_size = 16.0;
+    let grip_pos = egui::pos2(rect.right() - grip_size, rect.bottom() - grip_size);
+    egui::Area::new(egui::Id::new("azez_resize_grip"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(grip_pos)
+        .show(ctx, |ui| {
+            let (r, resp) =
+                ui.allocate_exact_size(Vec2::splat(grip_size), egui::Sense::click_and_drag());
+            let col = if resp.hovered() { CYAN } else { TEXT_MUTED };
+            let p = ui.painter();
+            for offset in [4.0, 8.0, 12.0] {
+                p.line_segment(
+                    [
+                        egui::pos2(r.right() - offset, r.bottom() - 2.0),
+                        egui::pos2(r.right() - 2.0, r.bottom() - offset),
+                    ],
+                    Stroke::new(1.3, col),
+                );
+            }
+            if resp.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+            }
+            if resp.drag_started() || resp.is_pointer_button_down_on() {
+                trigger_win32_resize(0xF008); // SC_SIZE + WMSZ_BOTTOMRIGHT
+                ctx.send_viewport_cmd(ViewportCommand::BeginResize(
+                    egui::ResizeDirection::SouthEast,
+                ));
+            }
+        });
+
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
         return;
     };
-    let margin = 6.0;
+    let margin = 8.0;
     let left = pos.x <= rect.left() + margin;
     let right = pos.x >= rect.right() - margin;
     let top = pos.y <= rect.top() + margin;
     let bottom = pos.y >= rect.bottom() - margin;
 
-    let (dir, cursor) = match (left, right, top, bottom) {
+    let (dir, cursor, sc_cmd) = match (left, right, top, bottom) {
         (true, _, true, _) => (
             egui::ResizeDirection::NorthWest,
             egui::CursorIcon::ResizeNwSe,
+            0xF004usize,
         ),
         (_, true, true, _) => (
             egui::ResizeDirection::NorthEast,
             egui::CursorIcon::ResizeNeSw,
+            0xF005usize,
         ),
         (true, _, _, true) => (
             egui::ResizeDirection::SouthWest,
             egui::CursorIcon::ResizeNeSw,
+            0xF007usize,
         ),
         (_, true, _, true) => (
             egui::ResizeDirection::SouthEast,
             egui::CursorIcon::ResizeNwSe,
+            0xF008usize,
         ),
         (true, _, _, _) => (
             egui::ResizeDirection::West,
             egui::CursorIcon::ResizeHorizontal,
+            0xF001usize,
         ),
         (_, true, _, _) => (
             egui::ResizeDirection::East,
             egui::CursorIcon::ResizeHorizontal,
+            0xF002usize,
         ),
         (_, _, true, _) => (
             egui::ResizeDirection::North,
             egui::CursorIcon::ResizeVertical,
+            0xF003usize,
         ),
         (_, _, _, true) => (
             egui::ResizeDirection::South,
             egui::CursorIcon::ResizeVertical,
+            0xF006usize,
         ),
         _ => return,
     };
 
     ctx.set_cursor_icon(cursor);
     if ctx.input(|i| i.pointer.primary_pressed()) {
+        trigger_win32_resize(sc_cmd);
         ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+    }
+}
+
+/// Triggers native Windows borderless resizing via `ReleaseCapture` + `WM_SYSCOMMAND` (`SC_SIZE`),
+/// which works reliably even on borderless (`with_decorations(false)`) Win32 windows.
+fn trigger_win32_resize(sc_size_cmd: usize) {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_SYSCOMMAND,
+    };
+
+    let my_pid = std::process::id();
+    let mut target_hwnd: Option<HWND> = None;
+
+    struct FindSelf {
+        pid: u32,
+        found: *mut Option<HWND>,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &*(lparam.0 as *const FindSelf);
+        let mut wpid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+        if wpid == ctx.pid && IsWindowVisible(hwnd).as_bool() {
+            *ctx.found = Some(hwnd);
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    let ctx = FindSelf {
+        pid: my_pid,
+        found: &mut target_hwnd,
+    };
+    // SAFETY: `ctx` lives for the entire synchronous `EnumWindows` call; `ReleaseCapture` +
+    // `PostMessageW(WM_SYSCOMMAND)` initiates native Windows OS interactive resizing.
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&ctx as *const FindSelf as isize));
+        if let Some(hwnd) = target_hwnd {
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(sc_size_cmd), LPARAM(0));
+        }
     }
 }
 

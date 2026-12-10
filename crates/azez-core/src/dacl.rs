@@ -127,13 +127,13 @@ impl DaclGuard {
         Ok(())
     }
 
-    /// `SetNamedSecurityInfoW` sets inheritable ACEs for future files, but does not always
-    /// propagate to already-existing files inside a folder. Propagate directly to existing
-    /// children (capped to keep startup sub-50ms and skipping massive build/VCS folders).
+    /// `SetNamedSecurityInfoW` sets inheritable ACEs for future files, and on small workspaces
+    /// we also propagate directly to existing children (capped at 32 items & depth 2 so Electron
+    /// install trees or Chromium caches never cause multi-second NTFS walks).
     fn propagate_to_existing_children(&mut self, root: &Path, sid: PSID, mask: u32) {
         let mut count = 0usize;
         for entry in walkdir::WalkDir::new(root)
-            .max_depth(4)
+            .max_depth(2)
             .into_iter()
             .filter_entry(|e| {
                 let name = e
@@ -144,7 +144,16 @@ impl DaclGuard {
                     .to_lowercase();
                 !matches!(
                     name.as_str(),
-                    ".git" | "node_modules" | "target" | ".venv" | "venv"
+                    ".git"
+                        | "node_modules"
+                        | "target"
+                        | ".venv"
+                        | "venv"
+                        | "cache"
+                        | "code cache"
+                        | "gpucache"
+                        | "locales"
+                        | "resources"
                 )
             })
             .flatten()
@@ -152,7 +161,7 @@ impl DaclGuard {
             if entry.path() == root {
                 continue;
             }
-            if count >= 256 {
+            if count >= 32 {
                 break;
             }
             let is_dir = entry.file_type().is_dir();
