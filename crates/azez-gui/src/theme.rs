@@ -1,42 +1,247 @@
-//! Google Stitch "Obsidian Sentinel" Design System for AzezDefender (`egui`).
+//! Dynamic Theme System for AzezDefender (`egui`).
 //!
-//! - Deep obsidian canvas (`#090B10`), elevated cards (`#11151E`), `1px #1E2534` hairlines
-//! - Crimson `#EF4444` primary action/threat accent matching the sharp `A` emblem
-//! - Emerald `#10B981` active kernel shields, Cyan `#38BDF8` telemetry, Amber `#F59E0B` warnings
-//! - Native Windows 11 Segoe UI Variable / Segoe UI + Cascadia Mono typography
-//! - Embedded high-resolution 256x256 `A` logo texture & viewport icon (replaces default `e`)
+//! Supports 3 selectable themes persisted in `%LOCALAPPDATA%\AzezDefender\ui_theme.txt`:
+//! - **Obsidian Dark** (Default): Sleek deep-slate dark mode (`#090B10`) gentle on the eyes
+//! - **Azezify Dark**: Warm espresso-charcoal dark mode matching the Azezify crimson palette
+//! - **Azezify Light**: Exact match to `azezify.com` (`#FFF8F7` blush canvas, `#FFFFFF` cards, `#291715` ink, `#B90014` crimson)
 
 use egui::{
     Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, IconData, Margin,
     Stroke, Style, TextureHandle, TextureOptions, Visuals,
 };
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-// Stitch "Obsidian Sentinel" Color Tokens
-pub const BG_CANVAS: Color32 = Color32::from_rgb(0x09, 0x0B, 0x10);
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(0x0C, 0x0F, 0x16);
-pub const BG_CARD: Color32 = Color32::from_rgb(0x11, 0x15, 0x1E);
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(0x16, 0x1B, 0x26);
-pub const BG_INPUT: Color32 = Color32::from_rgb(0x09, 0x0B, 0x10);
-pub const BORDER_HAIRLINE: Color32 = Color32::from_rgb(0x1E, 0x25, 0x34);
-pub const BORDER_HOVER: Color32 = Color32::from_rgb(0x33, 0x41, 0x55);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UiTheme {
+    ObsidianDark = 0,
+    AzezifyDark = 1,
+    AzezifyLight = 2,
+}
 
-pub const CRIMSON: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
-pub const CRIMSON_TINT: Color32 = Color32::from_rgba_premultiplied(0x2A, 0x10, 0x14, 0xFF);
-pub const EMERALD: Color32 = Color32::from_rgb(0x10, 0xB9, 0x81);
-pub const EMERALD_TINT: Color32 = Color32::from_rgba_premultiplied(0x0B, 0x24, 0x1D, 0xFF);
-pub const CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
-pub const CYAN_TINT: Color32 = Color32::from_rgba_premultiplied(0x0D, 0x22, 0x30, 0xFF);
-pub const AMBER: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
-pub const AMBER_TINT: Color32 = Color32::from_rgba_premultiplied(0x28, 0x1E, 0x0A, 0xFF);
+impl UiTheme {
+    pub const ALL: [UiTheme; 3] = [
+        UiTheme::ObsidianDark,
+        UiTheme::AzezifyDark,
+        UiTheme::AzezifyLight,
+    ];
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+    pub fn label(self) -> &'static str {
+        match self {
+            UiTheme::ObsidianDark => "Dark",
+            UiTheme::AzezifyDark => "Azezify Dark",
+            UiTheme::AzezifyLight => "Azezify Light",
+        }
+    }
+
+    pub fn is_light(self) -> bool {
+        matches!(self, UiTheme::AzezifyLight)
+    }
+
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => UiTheme::AzezifyDark,
+            2 => UiTheme::AzezifyLight,
+            _ => UiTheme::ObsidianDark,
+        }
+    }
+
+    fn as_key(self) -> &'static str {
+        match self {
+            UiTheme::ObsidianDark => "obsidian_dark",
+            UiTheme::AzezifyDark => "azezify_dark",
+            UiTheme::AzezifyLight => "azezify_light",
+        }
+    }
+
+    fn from_key(s: &str) -> Self {
+        match s.trim() {
+            "azezify_dark" => UiTheme::AzezifyDark,
+            "azezify_light" => UiTheme::AzezifyLight,
+            _ => UiTheme::ObsidianDark,
+        }
+    }
+}
+
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(UiTheme::ObsidianDark as u8);
+
+pub fn active_theme() -> UiTheme {
+    UiTheme::from_u8(ACTIVE_THEME.load(Ordering::Relaxed))
+}
+
+fn theme_pref_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("AzezDefender")
+        .join("ui_theme.txt")
+}
+
+/// Loads the saved theme preference, defaulting to `UiTheme::ObsidianDark`.
+pub fn load_saved_theme() -> UiTheme {
+    std::fs::read_to_string(theme_pref_path())
+        .map(|s| UiTheme::from_key(&s))
+        .unwrap_or(UiTheme::ObsidianDark)
+}
+
+/// Persists the chosen theme preference for future launches.
+pub fn save_theme(theme: UiTheme) {
+    let path = theme_pref_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, theme.as_key());
+}
+
+// Dynamic Color Token Getters (switch live whenever `apply_theme` is called)
+pub fn bg_canvas() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x09, 0x0B, 0x10),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x14, 0x10, 0x10),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xF8, 0xF7),
+    }
+}
+
+pub fn bg_sidebar() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x0C, 0x0F, 0x16),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x1B, 0x15, 0x15),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xF0, 0xEE),
+    }
+}
+
+pub fn bg_card() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x11, 0x15, 0x1E),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x21, 0x1A, 0x1A),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    }
+}
+
+pub fn bg_card_hover() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x16, 0x1B, 0x26),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x2B, 0x21, 0x21),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xE9, 0xE6),
+    }
+}
+
+pub fn bg_input() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x09, 0x0B, 0x10),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x14, 0x10, 0x10),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    }
+}
+
+pub fn border_hairline() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x1E, 0x25, 0x34),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x3A, 0x2B, 0x2A),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xD8, 0xB8, 0xB4),
+    }
+}
+
+pub fn border_hover() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x33, 0x41, 0x55),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x5E, 0x43, 0x41),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x29, 0x17, 0x15),
+    }
+}
+
+pub fn crimson() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0xEF, 0x44, 0x44),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xE3, 0x1B, 0x23),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xB9, 0x00, 0x14),
+    }
+}
+
+pub fn crimson_tint() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x2A, 0x10, 0x14, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x36, 0x14, 0x16, 0xFF),
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xFF, 0xE2, 0xDE, 0xFF),
+    }
+}
+
+pub fn emerald() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0x10, 0xB9, 0x81),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x04, 0x78, 0x57),
+    }
+}
+
+pub fn emerald_tint() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
+            Color32::from_rgba_premultiplied(0x0B, 0x24, 0x1D, 0xFF)
+        }
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xD1, 0xFA, 0xE5, 0xFF),
+    }
+}
+
+pub fn cyan() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0x38, 0xBD, 0xF8),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x03, 0x69, 0xA1),
+    }
+}
+
+pub fn cyan_tint() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
+            Color32::from_rgba_premultiplied(0x0D, 0x22, 0x30, 0xFF)
+        }
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xE0, 0xF2, 0xFE, 0xFF),
+    }
+}
+
+pub fn amber() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xB4, 0x53, 0x09),
+    }
+}
+
+pub fn amber_tint() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
+            Color32::from_rgba_premultiplied(0x28, 0x1E, 0x0A, 0xFF)
+        }
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xFE, 0xF3, 0xC7, 0xFF),
+    }
+}
+
+pub fn text_primary() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0xF8, 0xFA, 0xFC),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xFA, 0xF2, 0xF1),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x29, 0x17, 0x15),
+    }
+}
+
+pub fn text_secondary() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x94, 0xA3, 0xB8),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xC2, 0xAD, 0xAB),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x5D, 0x5F, 0x5F),
+    }
+}
+
+pub fn text_muted() -> Color32 {
+    match active_theme() {
+        UiTheme::ObsidianDark => Color32::from_rgb(0x47, 0x55, 0x69),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x78, 0x61, 0x5F),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x8C, 0x7A, 0x78),
+    }
+}
 
 const EMBEDDED_LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
 
-/// Loads our high-resolution embedded `A` logo as `egui::IconData` (replaces the default `e` icon).
+/// Loads our high-resolution embedded `A` logo as `egui::IconData`.
 pub fn load_viewport_icon() -> Option<IconData> {
     let img = image::load_from_memory(EMBEDDED_LOGO_PNG).ok()?.to_rgba8();
     let (width, height) = img.dimensions();
@@ -55,8 +260,7 @@ pub fn load_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
     Some(ctx.load_texture("azez_logo", color_img, TextureOptions::LINEAR))
 }
 
-/// Installs native Windows 11 Segoe UI Variable / Segoe UI + Cascadia Mono fonts so typography
-/// looks crisp and modern instead of egui's default blocky fallback font.
+/// Installs native Windows 11 Segoe UI Variable / Segoe UI + Cascadia Mono fonts.
 pub fn install_windows_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
@@ -96,44 +300,52 @@ pub fn install_windows_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Applies the Google Stitch "Obsidian Sentinel" visual tokens and spacing rhythm.
-pub fn apply_obsidian_sentinel_theme(ctx: &egui::Context) {
-    install_windows_fonts(ctx);
+/// Applies the chosen `UiTheme` live across all `egui` widgets and panels.
+pub fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
+    ACTIVE_THEME.store(theme as u8, Ordering::Relaxed);
 
     let mut style: Style = (*ctx.style()).clone();
-    let mut visuals = Visuals::dark();
+    let mut visuals = if theme.is_light() {
+        Visuals::light()
+    } else {
+        Visuals::dark()
+    };
 
-    visuals.override_text_color = Some(TEXT_PRIMARY);
-    visuals.panel_fill = BG_CANVAS;
-    visuals.window_fill = BG_CARD;
-    visuals.extreme_bg_color = BG_INPUT;
-    visuals.faint_bg_color = BG_CARD;
+    visuals.override_text_color = Some(text_primary());
+    visuals.panel_fill = bg_canvas();
+    visuals.window_fill = bg_card();
+    visuals.extreme_bg_color = bg_input();
+    visuals.faint_bg_color = bg_card();
 
     let ctrl_radius = CornerRadius::same(6);
     visuals.window_corner_radius = CornerRadius::same(10);
     visuals.menu_corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.noninteractive.bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.weak_bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_HAIRLINE);
+    visuals.widgets.noninteractive.bg_fill = bg_card();
+    visuals.widgets.noninteractive.weak_bg_fill = bg_card();
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border_hairline());
     visuals.widgets.noninteractive.corner_radius = ctrl_radius;
 
-    visuals.widgets.inactive.bg_fill = BG_CARD;
-    visuals.widgets.inactive.weak_bg_fill = BG_CARD;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_HAIRLINE);
+    visuals.widgets.inactive.bg_fill = bg_card();
+    visuals.widgets.inactive.weak_bg_fill = bg_card();
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, border_hairline());
     visuals.widgets.inactive.corner_radius = ctrl_radius;
 
-    visuals.widgets.hovered.bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_HOVER);
+    visuals.widgets.hovered.bg_fill = bg_card_hover();
+    visuals.widgets.hovered.weak_bg_fill = bg_card_hover();
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, border_hover());
     visuals.widgets.hovered.corner_radius = ctrl_radius;
 
-    visuals.widgets.active.bg_fill = CRIMSON_TINT;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, CRIMSON);
+    visuals.widgets.active.bg_fill = crimson_tint();
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, crimson());
     visuals.widgets.active.corner_radius = ctrl_radius;
 
-    visuals.selection.bg_fill = CYAN_TINT;
-    visuals.selection.stroke = Stroke::new(1.0, CYAN);
+    visuals.selection.bg_fill = if theme.is_light() {
+        crimson_tint()
+    } else {
+        cyan_tint()
+    };
+    visuals.selection.stroke = Stroke::new(1.0, if theme.is_light() { crimson() } else { cyan() });
 
     style.visuals = visuals;
     style.text_styles.insert(
@@ -163,16 +375,16 @@ pub fn apply_obsidian_sentinel_theme(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-/// Elevated `#11151E` card with `1px #1E2534` hairline, `8px` radius, and `18px` padding.
+/// Elevated card frame adapting automatically to the active theme.
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+        .fill(bg_card())
+        .stroke(Stroke::new(1.0, border_hairline()))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(18))
 }
 
-/// Compact semantic status rectangle badge (small crisp tag that never stretches vertically).
+/// Compact semantic status rectangle badge.
 pub fn status_pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
     ui.allocate_ui_with_layout(
         egui::vec2(0.0, 20.0),

@@ -10,9 +10,9 @@
 use crate::file_picker::{pick_file, pick_file_with_title, pick_folder};
 use crate::panic_hotkey::spawn_global_panic_hotkey;
 use crate::theme::{
-    self, card_frame, status_pill, AMBER, AMBER_TINT, BG_CANVAS, BG_CARD, BG_CARD_HOVER,
-    BG_SIDEBAR, BORDER_HAIRLINE, CRIMSON, CRIMSON_TINT, CYAN, CYAN_TINT, EMERALD, EMERALD_TINT,
-    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    self, amber, amber_tint, bg_canvas, bg_card, bg_card_hover, bg_sidebar, border_hairline,
+    card_frame, crimson, crimson_tint, cyan, cyan_tint, emerald, emerald_tint, status_pill,
+    text_muted, text_primary, text_secondary, UiTheme,
 };
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
@@ -213,16 +213,19 @@ pub struct AzezApp {
     allow_location: bool,
     allow_localhost_loopback: bool,
 
-    // Explorer Integration / Self-Test / About Modal
+    // Explorer Integration / Self-Test / About Modal / Theme
     context_menu_installed: bool,
     selftest_report: Option<SelfTestReport>,
     status_banner: Option<(String, Color32)>,
     show_about: bool,
+    ui_theme: UiTheme,
 }
 
 impl AzezApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::apply_obsidian_sentinel_theme(&cc.egui_ctx);
+        let ui_theme = theme::load_saved_theme();
+        theme::install_windows_fonts(&cc.egui_ctx);
+        theme::apply_theme(&cc.egui_ctx, ui_theme);
         let logo_tex = theme::load_logo_texture(&cc.egui_ctx);
 
         // Background ACL self-heal (never blocks startup!)
@@ -234,7 +237,7 @@ impl AzezApp {
             });
             status_banner = Some((
                 format!("Cleaned {stale} leftover permission entries from a previous crash."),
-                AMBER,
+                amber(),
             ));
         }
 
@@ -336,6 +339,7 @@ impl AzezApp {
             selftest_report: None,
             status_banner,
             show_about: false,
+            ui_theme,
         }
     }
 
@@ -348,7 +352,7 @@ impl AzezApp {
         self.selected_instance_id = None;
         self.status_banner = Some((
             format!("{reason}: stopped {killed} active instance(s)."),
-            CRIMSON,
+            crimson(),
         ));
     }
 
@@ -371,9 +375,9 @@ impl AzezApp {
         match run_redteam_selftest(&cli_exe) {
             Ok(rep) => {
                 let col = if rep.blocked_count == rep.total {
-                    EMERALD
+                    emerald()
                 } else {
-                    CRIMSON
+                    crimson()
                 };
                 self.status_banner = Some((
                     format!(
@@ -385,7 +389,7 @@ impl AzezApp {
                 self.selftest_report = Some(rep);
             }
             Err(e) => {
-                self.status_banner = Some((format!("Self-Test failed: {e}"), CRIMSON));
+                self.status_banner = Some((format!("Self-Test failed: {e}"), crimson()));
             }
         }
     }
@@ -423,7 +427,7 @@ impl AzezApp {
                 "Auto-Split applied to {updated} instance(s): {per_cpu}% CPU, {per_ram} MB RAM, {per_gpu}% GPU each (Host reserved: {}% CPU, {} MB RAM).",
                 self.host_reserve_cpu, self.host_reserve_ram_mb
             ),
-            EMERALD,
+            emerald(),
         ));
         self.persist_fleet_snapshot();
     }
@@ -463,7 +467,7 @@ impl AzezApp {
         if clean.is_empty() {
             self.status_banner = Some((
                 "Pick an installed app or .exe file first.".to_string(),
-                AMBER,
+                amber(),
             ));
             return;
         }
@@ -566,7 +570,7 @@ impl AzezApp {
         // Run launch on a background thread so NTFS ACL setup or Electron startup NEVER freezes the GUI!
         let (tx, rx) = mpsc::channel();
         self.clone_launch_rx = Some(rx);
-        self.status_banner = Some((format!("Launching {label}..."), CYAN));
+        self.status_banner = Some((format!("Launching {label}..."), cyan()));
 
         // Generate a fresh unique persona for the next instance automatically
         self.clone_persona_preview =
@@ -631,7 +635,7 @@ impl AzezApp {
                     format!("@{inst_name} | {cmd_str}"),
                 ),
                 Err(e) => {
-                    self.status_banner = Some((format!("Instance setup failed: {e}"), CRIMSON));
+                    self.status_banner = Some((format!("Instance setup failed: {e}"), crimson()));
                     return;
                 }
             }
@@ -700,9 +704,9 @@ impl AzezApp {
                 self.instances.push(tracked);
                 self.selected_instance_id = Some(id);
                 self.persist_fleet_snapshot();
-                self.status_banner = Some((format!("{label} started in {ms}ms."), EMERALD));
+                self.status_banner = Some((format!("{label} started in {ms}ms."), emerald()));
             }
-            Err(err) => self.status_banner = Some((format!("Launch failed: {err}"), CRIMSON)),
+            Err(err) => self.status_banner = Some((format!("Launch failed: {err}"), crimson())),
         }
     }
 
@@ -748,12 +752,12 @@ impl AzezApp {
                                     outcome.mode.short_badge(),
                                     outcome.persona.region.label()
                                 ),
-                                EMERALD,
+                                emerald(),
                             ));
                         }
                     }
                     Err(msg) => {
-                        self.status_banner = Some((msg, CRIMSON));
+                        self.status_banner = Some((msg, crimson()));
                     }
                 }
             }
@@ -764,7 +768,7 @@ impl AzezApp {
                 if let Some(inst) = self.instances.iter_mut().find(|i| i.id == inst_id) {
                     inst.verified_egress = Some(summary.clone());
                 }
-                self.status_banner = Some((summary, CYAN));
+                self.status_banner = Some((summary, cyan()));
                 self.egress_rx = None;
             }
         }
@@ -795,7 +799,7 @@ impl AzezApp {
                         "Warning: {} exited in <300ms - target may have delegated execution to an existing host instance or exited immediately.",
                         inst.label
                     ),
-                    AMBER,
+                    amber(),
                 ));
             }
         }
@@ -814,7 +818,7 @@ impl AzezApp {
                     ActiveView::Instances => {
                         self.clone_app_path = path.display().to_string();
                         self.status_banner =
-                            Some((format!("Selected app: {}", path.display()), CYAN));
+                            Some((format!("Selected app: {}", path.display()), cyan()));
                     }
                     _ => {
                         self.single_file_lock = path.is_file();
@@ -881,8 +885,8 @@ impl eframe::App for AzezApp {
             .exact_height(46.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                    .fill(bg_sidebar())
+                    .stroke(Stroke::new(1.0, border_hairline()))
                     .inner_margin(egui::Margin::symmetric(14, 0)),
             )
             .show(ctx, |ui| {
@@ -904,22 +908,30 @@ impl eframe::App for AzezApp {
                         RichText::new("AzezDefender")
                             .size(15.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(text_primary()),
                     );
                     ui.add_space(10.0);
 
                     let active_count = self.instances.len();
                     if active_count > 0 {
-                        status_pill(ui, &format!("{active_count} ACTIVE"), EMERALD, EMERALD_TINT);
+                        status_pill(
+                            ui,
+                            &format!("{active_count} ACTIVE"),
+                            emerald(),
+                            emerald_tint(),
+                        );
                     } else {
-                        status_pill(ui, "READY", EMERALD, EMERALD_TINT);
+                        status_pill(ui, "READY", emerald(), emerald_tint());
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("X").size(13.0).strong().color(TEXT_SECONDARY),
+                                    RichText::new("X")
+                                        .size(13.0)
+                                        .strong()
+                                        .color(text_secondary()),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::NONE)
@@ -934,7 +946,10 @@ impl eframe::App for AzezApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("-").size(15.0).strong().color(TEXT_SECONDARY),
+                                    RichText::new("-")
+                                        .size(15.0)
+                                        .strong()
+                                        .color(text_secondary()),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::NONE)
@@ -949,16 +964,42 @@ impl eframe::App for AzezApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("i").size(12.5).strong().color(TEXT_SECONDARY),
+                                    RichText::new("i")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(text_secondary()),
                                 )
                                 .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                                .stroke(Stroke::new(1.0, border_hairline()))
                                 .min_size(Vec2::new(24.0, 24.0)),
                             )
                             .on_hover_text("About AzezDefender")
                             .clicked()
                         {
                             self.show_about = !self.show_about;
+                        }
+                        ui.add_space(6.0);
+                        let mut chosen_theme = self.ui_theme;
+                        egui::ComboBox::from_id_salt("azez_theme_selector")
+                            .width(106.0)
+                            .selected_text(
+                                RichText::new(chosen_theme.label())
+                                    .size(11.5)
+                                    .color(text_secondary()),
+                            )
+                            .show_ui(ui, |ui| {
+                                for candidate in UiTheme::ALL {
+                                    ui.selectable_value(
+                                        &mut chosen_theme,
+                                        candidate,
+                                        candidate.label(),
+                                    );
+                                }
+                            });
+                        if chosen_theme != self.ui_theme {
+                            self.ui_theme = chosen_theme;
+                            theme::apply_theme(ctx, chosen_theme);
+                            theme::save_theme(chosen_theme);
                         }
                     });
                 });
@@ -969,8 +1010,8 @@ impl eframe::App for AzezApp {
             .exact_width(180.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                    .fill(bg_sidebar())
+                    .stroke(Stroke::new(1.0, border_hairline()))
                     .inner_margin(egui::Margin::same(12)),
             )
             .show(ctx, |ui| {
@@ -1001,8 +1042,8 @@ impl eframe::App for AzezApp {
             .exact_width(295.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                    .fill(bg_sidebar())
+                    .stroke(Stroke::new(1.0, border_hairline()))
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ctx, |ui| {
@@ -1013,13 +1054,13 @@ impl eframe::App for AzezApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(BG_CANVAS)
+                    .fill(bg_canvas())
                     .inner_margin(egui::Margin::same(20)),
             )
             .show(ctx, |ui| {
                 if let Some((msg, color)) = self.status_banner.clone() {
                     egui::Frame::new()
-                        .fill(BG_CARD)
+                        .fill(bg_card())
                         .stroke(Stroke::new(1.0, color.linear_multiply(0.75)))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(egui::Margin::symmetric(12, 8))
@@ -1063,12 +1104,12 @@ impl eframe::App for AzezApp {
                                 RichText::new("AzezDefender v0.1.0")
                                     .size(16.0)
                                     .strong()
-                                    .color(TEXT_PRIMARY),
+                                    .color(text_primary()),
                             );
                             ui.label(
                                 RichText::new("Created by Omar Kamal (@blueto100)")
                                     .size(12.5)
-                                    .color(TEXT_SECONDARY),
+                                    .color(text_secondary()),
                             );
                         });
                     });
@@ -1076,7 +1117,7 @@ impl eframe::App for AzezApp {
                     ui.label(
                         RichText::new("Licensed under MIT OR Apache-2.0")
                             .size(12.0)
-                            .color(EMERALD),
+                            .color(emerald()),
                     );
                     ui.hyperlink_to(
                         "https://github.com/blueto100/AzezDefender",
@@ -1096,14 +1137,14 @@ impl AzezApp {
     fn render_connected_monitor_sidebar(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("LIVE INSTANCES").size(11.0).strong().color(TEXT_MUTED));
+                ui.label(RichText::new("LIVE INSTANCES").size(11.0).strong().color(text_muted()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !self.instances.is_empty()
                         && ui
                             .add(
-                                egui::Button::new(RichText::new("Stop All").size(11.0).color(CRIMSON))
-                                    .fill(CRIMSON_TINT)
-                                    .stroke(Stroke::new(1.0, CRIMSON)),
+                                egui::Button::new(RichText::new("Stop All").size(11.0).color(crimson()))
+                                    .fill(crimson_tint())
+                                    .stroke(Stroke::new(1.0, crimson())),
                             )
                             .clicked()
                     {
@@ -1119,7 +1160,7 @@ impl AzezApp {
                     ui.label(
                         RichText::new("No running instances yet.\nLaunch an App Clone or Sandbox to inspect live RAM & CPU here.")
                             .size(12.0)
-                            .color(TEXT_SECONDARY),
+                            .color(text_secondary()),
                     );
                 });
             } else {
@@ -1128,16 +1169,16 @@ impl AzezApp {
                 for (idx, inst) in self.instances.iter().enumerate() {
                     let selected = self.selected_instance_id.as_deref() == Some(inst.id.as_str());
                     egui::Frame::new()
-                        .fill(if selected { BG_CARD_HOVER } else { BG_CARD })
-                        .stroke(Stroke::new(1.0, if selected { CYAN } else { BORDER_HAIRLINE }))
+                        .fill(if selected { bg_card_hover() } else { bg_card() })
+                        .stroke(Stroke::new(1.0, if selected { cyan() } else { border_hairline() }))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let header = ui.horizontal(|ui| {
-                                ui.label(RichText::new(&inst.label).strong().size(12.5).color(TEXT_PRIMARY));
+                                ui.label(RichText::new(&inst.label).strong().size(12.5).color(text_primary()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(inst.kind).size(10.5).color(CYAN));
+                                    ui.label(RichText::new(inst.kind).size(10.5).color(cyan()));
                                 });
                             });
                             if header.response.interact(egui::Sense::click()).clicked() {
@@ -1151,7 +1192,7 @@ impl AzezApp {
                                     ))
                                     .monospace()
                                     .size(11.5)
-                                    .color(EMERALD),
+                                    .color(emerald()),
                                 );
                             });
                             ui.horizontal(|ui| {
@@ -1162,7 +1203,7 @@ impl AzezApp {
                                         inst.border.label()
                                     ))
                                     .size(10.5)
-                                    .color(TEXT_MUTED),
+                                    .color(text_muted()),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui.small_button("Kill").clicked() {
@@ -1199,9 +1240,9 @@ impl AzezApp {
                     .or_else(|| self.instances.first());
                 if let Some(inst) = active_sel {
                     ui.add_space(4.0);
-                    mini_plot(ui, "RAM (MB)", &inst.ram_history, CYAN);
+                    mini_plot(ui, "RAM (MB)", &inst.ram_history, cyan());
                     ui.add_space(6.0);
-                    mini_plot(ui, "CPU (%)", &inst.cpu_history, EMERALD);
+                    mini_plot(ui, "CPU (%)", &inst.cpu_history, emerald());
                 }
             }
 
@@ -1210,13 +1251,13 @@ impl AzezApp {
             ui.add_space(8.0);
 
             // Specific Controls Panel (always accessible!)
-            ui.label(RichText::new("CONTROLS & LIMITS").size(11.0).strong().color(TEXT_MUTED));
+            ui.label(RichText::new("CONTROLS & LIMITS").size(11.0).strong().color(text_muted()));
             ui.add_space(6.0);
 
-            ui.label(RichText::new(format!("Max Memory Limit: {} MB", self.max_ram_mb)).size(12.0).color(TEXT_PRIMARY));
+            ui.label(RichText::new(format!("Max Memory Limit: {} MB", self.max_ram_mb)).size(12.0).color(text_primary()));
             ui.add(egui::Slider::new(&mut self.max_ram_mb, 256..=16384).show_value(false));
 
-            ui.label(RichText::new(format!("Max CPU Limit: {}%", self.cpu_rate_percent)).size(12.0).color(TEXT_PRIMARY));
+            ui.label(RichText::new(format!("Max CPU Limit: {}%", self.cpu_rate_percent)).size(12.0).color(text_primary()));
             ui.add(egui::Slider::new(&mut self.cpu_rate_percent, 10..=100).show_value(false));
 
             ui.add_space(6.0);
@@ -1233,7 +1274,7 @@ impl AzezApp {
             ui.label(
                 RichText::new("Emergency Kill All: Ctrl + Alt + Shift + K")
                     .size(11.0)
-                    .color(CRIMSON),
+                    .color(crimson()),
             );
         });
     }
@@ -1243,7 +1284,7 @@ impl AzezApp {
         ui.label(
             RichText::new("Launch multiple separate instances of any app with isolated accounts, cookies, and color-coded borders.")
                 .size(13.0)
-                .color(TEXT_SECONDARY),
+                .color(text_secondary()),
         );
         ui.add_space(12.0);
 
@@ -1267,7 +1308,7 @@ impl AzezApp {
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Instance Name:").color(TEXT_SECONDARY));
+                ui.label(RichText::new("Instance Name:").color(text_secondary()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.clone_instance_name).desired_width(180.0),
                 );
@@ -1275,7 +1316,7 @@ impl AzezApp {
 
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Window Border:").color(TEXT_SECONDARY));
+                ui.label(RichText::new("Window Border:").color(text_secondary()));
                 for &color in BorderColor::presets() {
                     ui.selectable_value(&mut self.clone_border_color, color, color.label());
                 }
@@ -1292,13 +1333,13 @@ impl AzezApp {
                 ui.label(
                     RichText::new("    Only lets this instance see and edit the folder below — everything else on your PC is blocked. Pick the same folder on 2 instances to let them share files without seeing each other.")
                         .size(11.5)
-                        .color(EMERALD),
+                        .color(emerald()),
                 );
             } else {
                 ui.label(
                     RichText::new("    Off: separates accounts, logins, and device identity only (normal access to your PC folders remains open).")
                         .size(11.5)
-                        .color(AMBER),
+                        .color(amber()),
                 );
             }
 
@@ -1321,7 +1362,7 @@ impl AzezApp {
 
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Location:").color(TEXT_SECONDARY));
+                ui.label(RichText::new("Location:").color(text_secondary()));
                 egui::ComboBox::from_id_salt("clone_region_combo")
                     .selected_text(self.clone_region.label())
                     .show_ui(ui, |ui| {
@@ -1359,7 +1400,7 @@ impl AzezApp {
                             ))
                             .monospace()
                             .size(11.0)
-                            .color(CYAN),
+                            .color(cyan()),
                         );
                         if ui.small_button("New Device ID").clicked() {
                             self.clone_persona_preview = DevicePersona::generate_random(
@@ -1378,7 +1419,7 @@ impl AzezApp {
                         "Automatically split remaining PC power when launching",
                     );
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Graphics (GPU) Limit:").size(11.5).color(TEXT_SECONDARY));
+                        ui.label(RichText::new("Graphics (GPU) Limit:").size(11.5).color(text_secondary()));
                         ui.add(
                             egui::Slider::new(&mut self.clone_gpu_budget_pct, 0..=100)
                                 .suffix("%")
@@ -1395,9 +1436,9 @@ impl AzezApp {
                             RichText::new("Launch Instance")
                                 .size(14.0)
                                 .strong()
-                                .color(TEXT_PRIMARY),
+                                .color(text_primary()),
                         )
-                        .fill(CRIMSON)
+                        .fill(crimson())
                         .min_size(Vec2::new(160.0, 38.0)),
                     )
                     .clicked()
@@ -1409,7 +1450,7 @@ impl AzezApp {
                     if clean_app.is_empty() {
                         self.status_banner = Some((
                             "Pick an application first to create a Desktop shortcut.".to_string(),
-                            AMBER,
+                            amber(),
                         ));
                     } else {
                         let app = PathBuf::from(clean_app);
@@ -1467,12 +1508,12 @@ impl AzezApp {
                             Ok(p) => {
                                 self.status_banner = Some((
                                     format!("Desktop shortcut added: {}", p.display()),
-                                    EMERALD,
+                                    emerald(),
                                 ))
                             }
                             Err(e) => {
                                 self.status_banner =
-                                    Some((format!("Shortcut error: {e}"), CRIMSON))
+                                    Some((format!("Shortcut error: {e}"), crimson()))
                             }
                         }
                     }
@@ -1493,7 +1534,7 @@ impl AzezApp {
                         ))
                         .size(11.0)
                         .strong()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Refresh").clicked() {
@@ -1519,8 +1560,8 @@ impl AzezApp {
                     let frac = (used / quota).clamp(0.0, 1.0);
 
                     egui::Frame::new()
-                        .fill(BG_CANVAS)
-                        .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                        .fill(bg_canvas())
+                        .stroke(Stroke::new(1.0, border_hairline()))
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
@@ -1530,13 +1571,13 @@ impl AzezApp {
                                     RichText::new(format!("@{}", item.name))
                                         .strong()
                                         .size(13.5)
-                                        .color(TEXT_PRIMARY),
+                                        .color(text_primary()),
                                 );
                                 status_pill(
                                     ui,
                                     item.config.border_color.label(),
-                                    CYAN,
-                                    BG_CARD_HOVER,
+                                    cyan(),
+                                    bg_card_hover(),
                                 );
                                 ui.label(
                                     RichText::new(format!(
@@ -1544,7 +1585,7 @@ impl AzezApp {
                                         item.file_count
                                     ))
                                     .size(11.5)
-                                    .color(TEXT_SECONDARY),
+                                    .color(text_secondary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -1563,7 +1604,7 @@ impl AzezApp {
                                                         .color(Color32::BLACK)
                                                         .strong(),
                                                 )
-                                                .fill(EMERALD),
+                                                .fill(emerald()),
                                             )
                                             .clicked()
                                         {
@@ -1591,10 +1632,10 @@ impl AzezApp {
                     match snapshot_named_instance(&name) {
                         Ok(p) => {
                             self.status_banner =
-                                Some((format!("Snapshot saved: {}", p.display()), EMERALD))
+                                Some((format!("Snapshot saved: {}", p.display()), emerald()))
                         }
                         Err(e) => {
-                            self.status_banner = Some((format!("Snapshot error: {e}"), CRIMSON))
+                            self.status_banner = Some((format!("Snapshot error: {e}"), crimson()))
                         }
                     }
                 }
@@ -1603,9 +1644,11 @@ impl AzezApp {
                         Ok(()) => {
                             self.saved_instances = list_named_instances();
                             self.status_banner =
-                                Some((format!("Wiped all saved state for @{name}."), AMBER));
+                                Some((format!("Wiped all saved state for @{name}."), amber()));
                         }
-                        Err(e) => self.status_banner = Some((format!("Wipe error: {e}"), CRIMSON)),
+                        Err(e) => {
+                            self.status_banner = Some((format!("Wipe error: {e}"), crimson()))
+                        }
                     }
                 }
             });
@@ -1626,7 +1669,7 @@ impl AzezApp {
                     RichText::new(format!("INSTALLED APPS ({visible_count})"))
                         .size(11.0)
                         .strong()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Browse custom .exe...").clicked() {
@@ -1647,7 +1690,9 @@ impl AzezApp {
             ui.add_space(4.0);
 
             if self.indexed_apps.is_empty() {
-                ui.label(RichText::new("Scanning installed applications...").color(TEXT_SECONDARY));
+                ui.label(
+                    RichText::new("Scanning installed applications...").color(text_secondary()),
+                );
             } else {
                 let q = self.app_search.to_lowercase();
                 let mut shown_recommended_hdr = false;
@@ -1668,7 +1713,7 @@ impl AzezApp {
                                     RichText::new("RECOMMENDED")
                                         .size(10.0)
                                         .strong()
-                                        .color(EMERALD),
+                                        .color(emerald()),
                                 );
                             } else if !app.recommended && shown_recommended_hdr && !shown_other_hdr
                             {
@@ -1678,7 +1723,7 @@ impl AzezApp {
                                     RichText::new("OTHER APPS")
                                         .size(10.0)
                                         .strong()
-                                        .color(TEXT_MUTED),
+                                        .color(text_muted()),
                                 );
                             }
                             let selected = self
@@ -1688,13 +1733,13 @@ impl AzezApp {
                                 .add(
                                     egui::Button::new(
                                         RichText::new(&app.name).size(12.5).color(if selected {
-                                            CYAN
+                                            cyan()
                                         } else {
-                                            TEXT_PRIMARY
+                                            text_primary()
                                         }),
                                     )
                                     .fill(if selected {
-                                        BG_CARD_HOVER
+                                        bg_card_hover()
                                     } else {
                                         Color32::TRANSPARENT
                                     })
@@ -1720,7 +1765,7 @@ impl AzezApp {
         ui.label(
             RichText::new("Drop any file or folder here to launch an AI agent, script, browser --app, or .exe locked strictly to 1 file or 1 folder inside a native Windows AppContainer.")
                 .size(13.0)
-                .color(TEXT_SECONDARY),
+                .color(text_secondary()),
         );
         ui.add_space(12.0);
 
@@ -1756,7 +1801,7 @@ impl AzezApp {
                 RichText::new("COMMAND / APPLICATION")
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
             );
             ui.horizontal(|ui| {
                 ui.add(
@@ -1776,7 +1821,7 @@ impl AzezApp {
                 );
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Quick Fill:").size(11.5).color(TEXT_MUTED));
+                ui.label(RichText::new("Quick Fill:").size(11.5).color(text_muted()));
                 if ui.small_button("cmd.exe").clicked() {
                     self.command = "cmd.exe".to_string();
                     self.args_text.clear();
@@ -1801,7 +1846,7 @@ impl AzezApp {
                 RichText::new("MEMORY & HISTORY")
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
             );
             ui.horizontal(|ui| {
                 ui.selectable_value(
@@ -1811,7 +1856,7 @@ impl AzezApp {
                 );
                 ui.selectable_value(&mut self.persistent_state, true, "Remember Account & Files");
                 if self.persistent_state {
-                    ui.label(RichText::new("@").monospace().color(EMERALD));
+                    ui.label(RichText::new("@").monospace().color(emerald()));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.persistent_instance_name)
                             .desired_width(120.0)
@@ -1825,7 +1870,7 @@ impl AzezApp {
                 RichText::new("INTERNET ACCESS")
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
             );
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.network_mode, NetworkMode::None, "No Internet");
@@ -1876,9 +1921,9 @@ impl AzezApp {
                         RichText::new("Launch Isolated")
                             .size(14.5)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(text_primary()),
                     )
-                    .fill(CRIMSON)
+                    .fill(crimson())
                     .min_size(Vec2::new(200.0, 42.0)),
                 )
                 .clicked()
@@ -1899,27 +1944,27 @@ impl AzezApp {
                     ))
                     .size(11.5)
                     .strong()
-                    .color(CYAN),
+                    .color(cyan()),
                 );
                 for p in &diff.created {
                     ui.label(
                         RichText::new(format!("+ Created  {}", p.display()))
                             .monospace()
-                            .color(EMERALD),
+                            .color(emerald()),
                     );
                 }
                 for p in &diff.modified {
                     ui.label(
                         RichText::new(format!("~ Modified {}", p.display()))
                             .monospace()
-                            .color(AMBER),
+                            .color(amber()),
                     );
                 }
                 for p in &diff.deleted {
                     ui.label(
                         RichText::new(format!("- Deleted  {}", p.display()))
                             .monospace()
-                            .color(CRIMSON),
+                            .color(crimson()),
                     );
                 }
                 ui.add_space(8.0);
@@ -1931,7 +1976,7 @@ impl AzezApp {
                                     .color(Color32::BLACK)
                                     .strong(),
                             )
-                            .fill(EMERALD),
+                            .fill(emerald()),
                         )
                         .clicked()
                     {
@@ -1940,7 +1985,7 @@ impl AzezApp {
                         }
                         self.pending_cow_diff = None;
                         self.status_banner =
-                            Some(("Applied changes to workspace.".to_string(), EMERALD));
+                            Some(("Applied changes to workspace.".to_string(), emerald()));
                     }
                     if ui.button("Discard Changes").clicked() {
                         if let Some(inst) = self.instances.iter_mut().find(|i| i.id == inst_id) {
@@ -1949,7 +1994,7 @@ impl AzezApp {
                         self.pending_cow_diff = None;
                         self.status_banner = Some((
                             "Discarded changes. Original folder untouched.".to_string(),
-                            AMBER,
+                            amber(),
                         ));
                     }
                 });
@@ -1966,7 +2011,7 @@ impl AzezApp {
         ui.label(
             RichText::new("Track live CPU, RAM, and Disk I/O across all cloned instances, reserve capacity for your main PC, and auto-split remaining resources in 1 click.")
                 .size(13.0)
-                .color(TEXT_SECONDARY),
+                .color(text_secondary()),
         );
         ui.add_space(12.0);
 
@@ -1984,7 +2029,7 @@ impl AzezApp {
                     ))
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.checkbox(&mut self.auto_split_on_launch, "Auto-Split on Launch");
@@ -2002,13 +2047,13 @@ impl AzezApp {
             let right_rect =
                 egui::Rect::from_min_max(egui::pos2(split_x, bar_rect.top()), bar_rect.max);
             ui.painter()
-                .rect_filled(left_rect, CornerRadius::same(4), CYAN_TINT);
+                .rect_filled(left_rect, CornerRadius::same(4), cyan_tint());
             ui.painter()
-                .rect_filled(right_rect, CornerRadius::same(4), EMERALD_TINT);
+                .rect_filled(right_rect, CornerRadius::same(4), emerald_tint());
             ui.painter().rect_stroke(
                 bar_rect,
                 CornerRadius::same(4),
-                Stroke::new(1.0, BORDER_HAIRLINE),
+                Stroke::new(1.0, border_hairline()),
                 egui::StrokeKind::Inside,
             );
             ui.painter().text(
@@ -2020,7 +2065,7 @@ impl AzezApp {
                     self.host_reserve_ram_mb as f64 / 1024.0
                 ),
                 egui::FontId::proportional(10.0),
-                CYAN,
+                cyan(),
             );
             ui.painter().text(
                 right_rect.center(),
@@ -2031,18 +2076,18 @@ impl AzezApp {
                     self.total_pc_ram_mb.saturating_sub(self.host_reserve_ram_mb) as f64 / 1024.0
                 ),
                 egui::FontId::proportional(10.0),
-                EMERALD,
+                emerald(),
             );
             ui.add_space(6.0);
 
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Reserve CPU for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.label(RichText::new("Reserve CPU for My PC:").size(12.0).color(text_secondary()));
                 ui.add(
                     egui::Slider::new(&mut self.host_reserve_cpu, 10..=90)
                         .suffix("%"),
                 );
                 ui.add_space(10.0);
-                ui.label(RichText::new("Reserve GPU for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.label(RichText::new("Reserve GPU for My PC:").size(12.0).color(text_secondary()));
                 ui.add(
                     egui::Slider::new(&mut self.host_reserve_gpu, 0..=100)
                         .suffix("%"),
@@ -2050,7 +2095,7 @@ impl AzezApp {
             });
             ui.horizontal(|ui| {
                 let max_res = self.total_pc_ram_mb.saturating_sub(512).max(1024);
-                ui.label(RichText::new("Reserve RAM for My PC:").size(12.0).color(TEXT_SECONDARY));
+                ui.label(RichText::new("Reserve RAM for My PC:").size(12.0).color(text_secondary()));
                 ui.add(
                     egui::Slider::new(&mut self.host_reserve_ram_mb, 1024..=max_res)
                         .suffix(" MB"),
@@ -2078,7 +2123,7 @@ impl AzezApp {
                     ))
                     .monospace()
                     .size(11.0)
-                    .color(CYAN),
+                    .color(cyan()),
                 );
             });
 
@@ -2093,7 +2138,7 @@ impl AzezApp {
                         .strong()
                         .color(Color32::BLACK),
                     )
-                    .fill(EMERALD)
+                    .fill(emerald())
                     .min_size(Vec2::new(300.0, 32.0)),
                 )
                 .clicked()
@@ -2109,7 +2154,7 @@ impl AzezApp {
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new("No active instances running yet. Launch one or more cloned instances to compare live CPU/RAM/GPU and adjust limits in real time.")
-                        .color(TEXT_SECONDARY),
+                        .color(text_secondary()),
                 );
             });
             return;
@@ -2125,13 +2170,13 @@ impl AzezApp {
                 ))
                 .size(11.0)
                 .strong()
-                .color(TEXT_MUTED),
+                .color(text_muted()),
             );
             let palette = [
-                CYAN,
-                EMERALD,
-                AMBER,
-                CRIMSON,
+                cyan(),
+                emerald(),
+                amber(),
+                crimson(),
                 Color32::from_rgb(168, 85, 247),
             ];
             Plot::new("multi_instance_cpu_plot")
@@ -2159,8 +2204,8 @@ impl AzezApp {
             for (idx, inst) in self.instances.iter_mut().enumerate() {
                 let col = palette[idx % palette.len()];
                 egui::Frame::new()
-                    .fill(BG_CARD_HOVER)
-                    .stroke(Stroke::new(1.0, BORDER_HAIRLINE))
+                    .fill(bg_card_hover())
+                    .stroke(Stroke::new(1.0, border_hairline()))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -2171,11 +2216,11 @@ impl AzezApp {
                                 ui,
                                 inst.isolation_mode.short_badge(),
                                 if inst.isolation_mode == CloneIsolationMode::FullSandbox {
-                                    EMERALD
+                                    emerald()
                                 } else {
-                                    CYAN
+                                    cyan()
                                 },
-                                BG_CARD,
+                                bg_card(),
                             );
                             ui.label(
                                 RichText::new(format!(
@@ -2184,7 +2229,7 @@ impl AzezApp {
                                 ))
                                 .monospace()
                                 .size(11.0)
-                                .color(TEXT_PRIMARY),
+                                .color(text_primary()),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -2222,13 +2267,13 @@ impl AzezApp {
                                     ))
                                     .monospace()
                                     .size(10.5)
-                                    .color(TEXT_SECONDARY),
+                                    .color(text_secondary()),
                                 );
                                 if ui.small_button("Verify Egress IP").clicked() {
                                     verify_idx = Some((inst.id.clone(), p.proxy_url.clone()));
                                 }
                                 if let Some(ref verified) = inst.verified_egress {
-                                    status_pill(ui, verified, EMERALD, EMERALD_TINT);
+                                    status_pill(ui, verified, emerald(), emerald_tint());
                                 }
                             });
                         }
@@ -2237,18 +2282,18 @@ impl AzezApp {
                                 RichText::new(format!("Shared Folder: {}", sf.display()))
                                     .monospace()
                                     .size(10.5)
-                                    .color(EMERALD),
+                                    .color(emerald()),
                             );
                         }
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("CPU:").size(11.0).color(TEXT_MUTED));
+                            ui.label(RichText::new("CPU:").size(11.0).color(text_muted()));
                             ui.add(egui::Slider::new(&mut inst.cpu_cap_pct, 5..=100).suffix("%"));
-                            ui.label(RichText::new("RAM:").size(11.0).color(TEXT_MUTED));
+                            ui.label(RichText::new("RAM:").size(11.0).color(text_muted()));
                             ui.add(
                                 egui::Slider::new(&mut inst.ram_cap_mb, 256..=max_inst_ram)
                                     .suffix(" MB"),
                             );
-                            ui.label(RichText::new("GPU:").size(11.0).color(TEXT_MUTED));
+                            ui.label(RichText::new("GPU:").size(11.0).color(text_muted()));
                             ui.add(egui::Slider::new(&mut inst.gpu_cap_pct, 0..=100).suffix("%"));
                             if ui.small_button("Apply Limits").clicked() {
                                 apply_idx = Some((idx, inst.cpu_cap_pct, inst.ram_cap_mb));
@@ -2261,7 +2306,7 @@ impl AzezApp {
             if let Some((inst_id, proxy_opt)) = verify_idx {
                 let (tx, rx) = mpsc::channel();
                 self.egress_rx = Some(rx);
-                self.status_banner = Some(("Probing instance egress IP...".to_string(), CYAN));
+                self.status_banner = Some(("Probing instance egress IP...".to_string(), cyan()));
                 std::thread::spawn(move || {
                     let res = verify_egress_ip(proxy_opt.as_deref());
                     let _ = tx.send((inst_id, res.summary));
@@ -2276,12 +2321,12 @@ impl AzezApp {
                                     "Updated {} live limits to {cpu}% CPU / {ram} MB RAM.",
                                     inst.label
                                 ),
-                                EMERALD,
+                                emerald(),
                             ));
                         }
                         Err(e) => {
                             self.status_banner =
-                                Some((format!("Quota update error: {e}"), CRIMSON));
+                                Some((format!("Quota update error: {e}"), crimson()));
                         }
                     }
                 }
@@ -2330,7 +2375,7 @@ impl AzezApp {
                         RichText::new(&inst.label)
                             .size(15.0)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(text_primary()),
                     );
                     ui.add_space(8.0);
                     status_pill(
@@ -2341,23 +2386,23 @@ impl AzezApp {
                             "RUNNING"
                         },
                         if inst.last_tel.job.frozen {
-                            AMBER
+                            amber()
                         } else {
-                            EMERALD
+                            emerald()
                         },
                         if inst.last_tel.job.frozen {
-                            AMBER_TINT
+                            amber_tint()
                         } else {
-                            EMERALD_TINT
+                            emerald_tint()
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Kill Tree").strong().color(TEXT_PRIMARY),
+                                    RichText::new("Kill Tree").strong().color(text_primary()),
                                 )
-                                .fill(CRIMSON),
+                                .fill(crimson()),
                             )
                             .clicked()
                         {
@@ -2373,7 +2418,7 @@ impl AzezApp {
                                 egui::Button::new(
                                     RichText::new(flbl).strong().color(Color32::BLACK),
                                 )
-                                .fill(AMBER),
+                                .fill(amber()),
                             )
                             .clicked()
                         {
@@ -2393,15 +2438,15 @@ impl AzezApp {
                     ))
                     .monospace()
                     .size(11.0)
-                    .color(TEXT_SECONDARY),
+                    .color(text_secondary()),
                 );
 
                 ui.add_space(10.0);
-                mini_plot(ui, "CPU USAGE (%)", &inst.cpu_history, CYAN);
+                mini_plot(ui, "CPU USAGE (%)", &inst.cpu_history, cyan());
                 ui.add_space(8.0);
-                mini_plot(ui, "MEMORY WORKING SET (MB)", &inst.ram_history, EMERALD);
+                mini_plot(ui, "MEMORY WORKING SET (MB)", &inst.ram_history, emerald());
                 ui.add_space(8.0);
-                mini_plot(ui, "DISK I/O CUMULATIVE (MB)", &inst.disk_history, AMBER);
+                mini_plot(ui, "DISK I/O CUMULATIVE (MB)", &inst.disk_history, amber());
             });
 
             ui.add_space(12.0);
@@ -2414,7 +2459,7 @@ impl AzezApp {
                     ))
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
                 );
                 let pid_str = inst
                     .last_tel
@@ -2432,7 +2477,7 @@ impl AzezApp {
                     })
                     .monospace()
                     .size(12.0)
-                    .color(TEXT_PRIMARY),
+                    .color(text_primary()),
                 );
 
                 ui.add_space(10.0);
@@ -2443,13 +2488,13 @@ impl AzezApp {
                     ))
                     .size(11.0)
                     .strong()
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
                 );
                 if inst.last_tel.tcp_connections.is_empty() {
                     ui.label(
                         RichText::new("No open TCP sockets (air-gapped or idle).")
                             .size(12.0)
-                            .color(TEXT_SECONDARY),
+                            .color(text_secondary()),
                     );
                 } else {
                     for conn in &inst.last_tel.tcp_connections {
@@ -2465,7 +2510,7 @@ impl AzezApp {
                             ))
                             .monospace()
                             .size(11.5)
-                            .color(CYAN),
+                            .color(cyan()),
                         );
                     }
                 }
@@ -2493,7 +2538,7 @@ impl AzezApp {
         ui.label(
             RichText::new("Live kernel audit stream (READ / WRITE / BLOCKED / TRIPWIRE), report export, 12-Attack Security Self-Test, and Explorer integration.")
                 .size(13.0)
-                .color(TEXT_SECONDARY),
+                .color(text_secondary()),
         );
         ui.add_space(12.0);
 
@@ -2504,7 +2549,7 @@ impl AzezApp {
                     RichText::new("LIVE AUDIT & TRIPWIRE STREAM")
                         .size(11.0)
                         .strong()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Export Audit Report (JSON)").clicked() {
@@ -2527,12 +2572,12 @@ impl AzezApp {
                                         all_events.len(),
                                         out.display()
                                     ),
-                                    EMERALD,
+                                    emerald(),
                                 ));
                             }
                             None => {
                                 self.status_banner =
-                                    Some(("Failed to export audit report.".to_string(), CRIMSON));
+                                    Some(("Failed to export audit report.".to_string(), crimson()));
                             }
                         }
                     }
@@ -2552,7 +2597,7 @@ impl AzezApp {
                 ui.label(
                     RichText::new("No audit events yet. Launch a sandbox to stream READ / WRITE / BLOCKED / TRIPWIRE telemetry here.")
                         .size(12.0)
-                        .color(TEXT_SECONDARY),
+                        .color(text_secondary()),
                 );
             } else {
                 egui::ScrollArea::vertical()
@@ -2561,20 +2606,20 @@ impl AzezApp {
                     .show(ui, |ui| {
                         for (lbl, ev) in events.iter().rev().take(80) {
                             let col = match ev.kind {
-                                AuditEventKind::Blocked | AuditEventKind::HoneypotAlert => CRIMSON,
-                                AuditEventKind::ProcessStart => EMERALD,
-                                AuditEventKind::Network => CYAN,
+                                AuditEventKind::Blocked | AuditEventKind::HoneypotAlert => crimson(),
+                                AuditEventKind::ProcessStart => emerald(),
+                                AuditEventKind::Network => cyan(),
                                 AuditEventKind::Write
                                 | AuditEventKind::Create
-                                | AuditEventKind::Delete => AMBER,
-                                _ => TEXT_SECONDARY,
+                                | AuditEventKind::Delete => amber(),
+                                _ => text_secondary(),
                             };
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(ev.timestamp.format("%H:%M:%S").to_string())
                                         .monospace()
                                         .size(11.0)
-                                        .color(TEXT_MUTED),
+                                        .color(text_muted()),
                                 );
                                 ui.label(
                                     RichText::new(ev.kind.badge())
@@ -2586,7 +2631,7 @@ impl AzezApp {
                                 ui.label(
                                     RichText::new(format!("[{lbl}] {}", ev.detail))
                                         .size(11.5)
-                                        .color(TEXT_PRIMARY),
+                                        .color(text_primary()),
                                 );
                             });
                         }
@@ -2604,19 +2649,19 @@ impl AzezApp {
                     RichText::new("FILE EXPLORER RIGHT-CLICK MENU")
                         .size(11.0)
                         .strong()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                 );
                 ui.add_space(8.0);
                 if self.context_menu_installed {
-                    status_pill(ui, "INSTALLED", EMERALD, EMERALD_TINT);
+                    status_pill(ui, "INSTALLED", emerald(), emerald_tint());
                 } else {
-                    status_pill(ui, "NOT INSTALLED", AMBER, AMBER_TINT);
+                    status_pill(ui, "NOT INSTALLED", amber(), amber_tint());
                 }
             });
             ui.label(
                 RichText::new("Adds \"Run Isolated\" with the AzezDefender logo directly on the top-level Windows 11 right-click menu for any folder or app (zero Admin prompt).")
                     .size(12.5)
-                    .color(TEXT_SECONDARY),
+                    .color(text_secondary()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -2627,7 +2672,7 @@ impl AzezApp {
                                 .strong()
                                 .color(Color32::BLACK),
                         )
-                        .fill(EMERALD),
+                        .fill(emerald()),
                     )
                     .clicked()
                 {
@@ -2640,10 +2685,10 @@ impl AzezApp {
                                 self.status_banner = Some((
                                     "Enabled top-level right-click 'Run Isolated' menu."
                                         .to_string(),
-                                    EMERALD,
+                                    emerald(),
                                 ));
                             }
-                            Err(e) => self.status_banner = Some((format!("Error: {e}"), CRIMSON)),
+                            Err(e) => self.status_banner = Some((format!("Error: {e}"), crimson())),
                         }
                     }
                 }
@@ -2652,7 +2697,7 @@ impl AzezApp {
                     self.context_menu_installed = false;
                     self.status_banner = Some((
                         "Removed File Explorer right-click menu.".to_string(),
-                        AMBER,
+                        amber(),
                     ));
                 }
                 if ui
@@ -2665,7 +2710,7 @@ impl AzezApp {
                     if let Ok(rep) = cleanup_stale_acls() {
                         self.status_banner = Some((
                             format!("Cleaned {} leftover entries.", rep.restored),
-                            EMERALD,
+                            emerald(),
                         ));
                     }
                 }
@@ -2682,7 +2727,7 @@ impl AzezApp {
                     RichText::new("12-ATTACK KERNEL SECURITY SELF-TEST")
                         .size(11.0)
                         .strong()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Run Self-Test").clicked() {
@@ -2693,7 +2738,7 @@ impl AzezApp {
             ui.label(
                 RichText::new("Runs 12 attack probes inside a real Windows AppContainer to verify every kernel wall is holding.")
                     .size(12.5)
-                    .color(TEXT_SECONDARY),
+                    .color(text_secondary()),
             );
             if let Some(rep) = &self.selftest_report {
                 ui.add_space(8.0);
@@ -2704,8 +2749,8 @@ impl AzezApp {
                         "{}/{} BLOCKED ({}ms)",
                         rep.blocked_count, rep.total, rep.elapsed_ms
                     ),
-                    if ok { EMERALD } else { CRIMSON },
-                    if ok { EMERALD_TINT } else { CRIMSON_TINT },
+                    if ok { emerald() } else { crimson() },
+                    if ok { emerald_tint() } else { crimson_tint() },
                 );
                 ui.add_space(6.0);
                 for c in &rep.checks {
@@ -2714,9 +2759,9 @@ impl AzezApp {
                             RichText::new(if c.blocked { "BLOCKED" } else { "FAILED" })
                                 .size(10.5)
                                 .strong()
-                                .color(if c.blocked { EMERALD } else { CRIMSON }),
+                                .color(if c.blocked { emerald() } else { crimson() }),
                         );
-                        ui.label(RichText::new(&c.name).size(12.0).color(TEXT_PRIMARY));
+                        ui.label(RichText::new(&c.name).size(12.0).color(text_primary()));
                     });
                 }
             }
@@ -2736,7 +2781,7 @@ fn handle_borderless_resize(ctx: &egui::Context) {
         .show(ctx, |ui| {
             let (r, resp) =
                 ui.allocate_exact_size(Vec2::splat(grip_size), egui::Sense::click_and_drag());
-            let col = if resp.hovered() { CYAN } else { TEXT_MUTED };
+            let col = if resp.hovered() { cyan() } else { text_muted() };
             let p = ui.painter();
             for offset in [4.0, 8.0, 12.0] {
                 p.line_segment(
@@ -2865,17 +2910,17 @@ fn nav_item(ui: &mut egui::Ui, current: &mut ActiveView, target: ActiveView, lab
     let active = *current == target;
     let resp = ui.add(
         egui::Button::new(RichText::new(label).size(13.5).color(if active {
-            TEXT_PRIMARY
+            text_primary()
         } else {
-            TEXT_SECONDARY
+            text_secondary()
         }))
         .fill(if active {
-            BG_CARD_HOVER
+            bg_card_hover()
         } else {
             Color32::TRANSPARENT
         })
         .stroke(if active {
-            Stroke::new(1.0, BORDER_HAIRLINE)
+            Stroke::new(1.0, border_hairline())
         } else {
             Stroke::NONE
         })
@@ -2889,7 +2934,7 @@ fn nav_item(ui: &mut egui::Ui, current: &mut ActiveView, target: ActiveView, lab
                 egui::pos2(r.left() + 4.0, r.bottom() - 6.0),
             ),
             CornerRadius::same(2),
-            CRIMSON,
+            crimson(),
         );
     }
     if resp.clicked() {
@@ -2900,7 +2945,7 @@ fn nav_item(ui: &mut egui::Ui, current: &mut ActiveView, target: ActiveView, lab
 fn mini_plot(ui: &mut egui::Ui, title: &str, pts: &VecDeque<[f64; 2]>, color: Color32) {
     let latest = pts.back().map(|p| p[1]).unwrap_or(0.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(10.5).strong().color(TEXT_MUTED));
+        ui.label(RichText::new(title).size(10.5).strong().color(text_muted()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 RichText::new(format!("{latest:.1}"))
