@@ -1321,11 +1321,12 @@ impl AzezApp {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.clone_app_path)
-                        .desired_width(ui.available_width() - 105.0)
-                        .hint_text("Pick an app below or browse for any .exe..."),
-                );
+                let mut picked = self.clone_app_path.clone();
+                let dropdown_w = (ui.available_width() - 105.0).max(200.0);
+                self.render_app_picker_dropdown(ui, "cloner_app_dropdown", &mut picked, dropdown_w);
+                if picked != self.clone_app_path {
+                    self.clone_app_path = picked;
+                }
                 if ui.button("Pick .exe...").clicked() {
                     if let Some(p) =
                         pick_file_with_title("AzezDefender - Select Application (.exe)")
@@ -1689,47 +1690,69 @@ impl AzezApp {
                 }
             });
         }
+    }
 
-        ui.add_space(12.0);
-
-        // Curated Settings-Grade Installed Apps Card
-        card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let visible_count = self
-                .indexed_apps
-                .iter()
-                .filter(|a| self.show_utility_apps || !a.is_utility)
-                .count();
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("INSTALLED APPS ({visible_count})"))
-                        .size(11.0)
-                        .strong()
-                        .color(text_muted()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Browse custom .exe...").clicked() {
-                        if let Some(p) =
-                            pick_file_with_title("AzezDefender — Select Custom Executable")
-                        {
-                            self.clone_app_path = p.display().to_string();
-                        }
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.app_search)
-                            .desired_width(180.0)
-                            .hint_text("Search apps..."),
-                    );
-                });
-            });
-            ui.checkbox(&mut self.show_utility_apps, "Show system & utility tools");
-            ui.add_space(4.0);
-
+    /// Reusable searchable dropdown of curated installed Windows apps (used in Cloner & Full UI).
+    fn render_app_picker_dropdown(
+        &mut self,
+        ui: &mut egui::Ui,
+        id_salt: &str,
+        target_path: &mut String,
+        width: f32,
+    ) {
+        let selected_label = if target_path.trim().is_empty() {
             if self.indexed_apps.is_empty() {
-                ui.label(
-                    RichText::new("Scanning installed applications...").color(text_secondary()),
-                );
+                "Scanning installed apps...".to_string()
             } else {
+                "Select an installed app...".to_string()
+            }
+        } else {
+            self.indexed_apps
+                .iter()
+                .find(|a| {
+                    target_path
+                        .trim()
+                        .trim_matches('"')
+                        .eq_ignore_ascii_case(&a.path.to_string_lossy())
+                })
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| {
+                    PathBuf::from(target_path.trim().trim_matches('"'))
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| target_path.clone())
+                })
+        };
+
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(width)
+            .selected_text(RichText::new(selected_label).size(12.5).color(
+                if target_path.trim().is_empty() {
+                    text_secondary()
+                } else {
+                    text_primary()
+                },
+            ))
+            .show_ui(ui, |ui| {
+                ui.set_min_width(width.max(260.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.app_search)
+                        .desired_width(ui.available_width())
+                        .hint_text("Search apps..."),
+                );
+                ui.checkbox(&mut self.show_utility_apps, "Show system & utility tools");
+                ui.separator();
+
+                if self.indexed_apps.is_empty() {
+                    ui.label(
+                        RichText::new("Scanning installed applications...")
+                            .size(12.0)
+                            .color(text_secondary()),
+                    );
+                    return;
+                }
+
                 let q = self.app_search.to_lowercase();
                 let mut shown_recommended_hdr = false;
                 let mut shown_other_hdr = false;
@@ -1762,34 +1785,21 @@ impl AzezApp {
                                         .color(text_muted()),
                                 );
                             }
-                            let selected = self
-                                .clone_app_path
-                                .eq_ignore_ascii_case(&app.path.to_string_lossy());
-                            let row = ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(&app.name).size(12.5).color(if selected {
-                                            cyan()
-                                        } else {
-                                            text_primary()
-                                        }),
-                                    )
-                                    .fill(if selected {
-                                        bg_card_hover()
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    })
-                                    .stroke(Stroke::NONE)
-                                    .min_size(Vec2::new(ui.available_width(), 28.0)),
-                                )
-                                .on_hover_text(app.path.display().to_string());
-                            if row.clicked() {
-                                self.clone_app_path = app.path.display().to_string();
+                            let app_path_str = app.path.display().to_string();
+                            let is_sel = target_path
+                                .trim()
+                                .trim_matches('"')
+                                .eq_ignore_ascii_case(&app_path_str);
+                            if ui
+                                .selectable_label(is_sel, RichText::new(&app.name).size(12.5))
+                                .on_hover_text(&app_path_str)
+                                .clicked()
+                            {
+                                *target_path = app_path_str;
                             }
                         }
                     });
-            }
-        });
+            });
     }
 
     fn render_quick_launch_view(&mut self, ui: &mut egui::Ui) {
@@ -1840,11 +1850,16 @@ impl AzezApp {
                     .color(text_muted()),
             );
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.command)
-                        .desired_width(180.0)
-                        .hint_text("claude, python, cmd.exe, or .exe"),
+                let mut picked_cmd = self.command.clone();
+                self.render_app_picker_dropdown(
+                    ui,
+                    "quick_launch_app_dropdown",
+                    &mut picked_cmd,
+                    200.0,
                 );
+                if picked_cmd != self.command {
+                    self.command = picked_cmd;
+                }
                 if ui.button("Pick .exe").clicked() {
                     if let Some(p) = pick_file_with_title("AzezDefender — Select Executable") {
                         self.command = p.display().to_string();
