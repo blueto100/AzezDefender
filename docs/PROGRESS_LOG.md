@@ -77,3 +77,15 @@
   - Grants independent per-session AppContainer SIDs (`SID_A`, `SID_B`) R/W ACEs on `<shared_dir>` backed by `journal.json` while keeping each instance's VFS, cookies, and `\AppContainerNamedObjects\{SID}` 100% mutually blind. Dropping Instance A revokes only `SID_A`, leaving `SID_B` intact.
 - **Per-Instance Egress Proxy, DNS-Leak Shield & Kill-Switch (`azez-firewall`, `persona.rs`):**
   - Injects `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` + Chromium `--proxy-server` & `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE localhost"`, optional AppContainer-SID-scoped `FirewallGuard::apply_proxy_killswitch` (`--strict-egress`), and per-instance **Verify Egress IP** probe.
+
+---
+
+## `v0.1.3` — Native `azz mcp` Server & Frontier Architect Swarm Engine (2026-12-13)
+- **New Crate `crates/azez-mcp`:** Strict zero-stdout-pollution MCP JSON-RPC 2.0 `stdio` server (`azz mcp` / `azez mcp`) exposing **13 tools**:
+  - Fleet & Swarm Orchestration: `configure_fleet`, `dispatch_task`, `send_followup`, `get_fleet_status`, `read_agent_output`, `get_agent_diff`, `stop_agent`, `dispatch_swarm`, `collect_swarm_results`, `merge_or_discard_slot`.
+  - Universal Sandbox Control: `launch_sandbox`, `list_instances_and_sessions`, `control_sandbox`.
+  - Built-in worker presets: `ollama:<model>` (scoped localhost loopback for `127.0.0.1:11434`), `python`, `pytest`, `cargo`, `claude`, `codex`, `agy`, and `custom`.
+- **Kernel Piped Stdio Capture (`azez-core`):** Added `capture_output_log` + `rw_extra_dirs` + `send_stdin` / `close_stdin` on `SandboxSession` using `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` so child processes stream into `.azez/fleet_logs/agent-<slot>.log` without ever touching MCP `stdout`.
+- **1-Command Onboarding (`azz mcp install` & `azz mcp check`):** Non-destructively merges `azez-defender` into Antigravity (`.agents/mcp_config.json`), Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), Windsurf, and Claude Desktop.
+- **GUI Live Visibility (`azez-gui`):** Performance & Split tab discovers live `%LOCALAPPDATA%\AzezDefender\active_sessions\` MCP slots with real-time Freeze / Resume / Kill controls.
+- **Verification:** `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), `cargo test --workspace` (41/41 passed), `azz mcp check` (13 tools verified, 0 bytes stdout pollution), `azz test` (12/12 attacks blocked).

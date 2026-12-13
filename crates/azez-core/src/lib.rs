@@ -47,9 +47,10 @@ pub use detonate::{DetonateConfig, DetonationReport, DetonationSession, DroppedF
 pub use dwm_border::{apply_border_color_to_pids, decorate_sandbox_windows, BorderColor};
 pub use error::{AzezError, Result};
 pub use fleet::{
-    detect_host_hardware, fleet_state_path, load_fleet_state, query_dxgi_gpu_vram,
-    save_fleet_state, FleetInstanceSnapshot, FleetResourceManager, FleetStateFile,
-    HostHardwareInfo,
+    active_sessions_dir, detect_host_hardware, fleet_state_path, list_active_sessions,
+    load_fleet_state, query_dxgi_gpu_vram, remove_active_session, save_fleet_state,
+    send_session_command, take_session_command, write_active_session, ActiveExternalSession,
+    FleetInstanceSnapshot, FleetResourceManager, FleetStateFile, HostHardwareInfo,
 };
 pub use instance::{
     ensure_named_instance, inspect_named_instance, list_named_instances, named_instance_dir,

@@ -19,25 +19,33 @@ use azez_firewall::{
     list_tcp_connections_for_pids, FirewallGuard, FirewallStatus, TcpConnectionInfo,
 };
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 use std::mem::size_of;
+use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use uuid::Uuid;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
-use windows::Win32::Security::{PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
+use windows::Win32::Foundation::{
+    CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE,
+};
+use windows::Win32::Security::{
+    PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+};
+use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
     InitializeProcThreadAttributeList, ResumeThread, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    STARTF_USESHOWWINDOW, STARTUPINFOEXW, STARTUPINFOW,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, STARTUPINFOW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
 /// Win32 mitigation policy bitflags (from `WinBase.h`).
 const POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON: u64 = 0x0000_0010_0000_0000;
@@ -90,6 +98,7 @@ pub struct SandboxSession {
     vfs: EphemeralVfs,
     cow_stage: Option<CowStage>,
     honeypot: Option<HoneypotMonitor>,
+    stdin_writer: Option<Mutex<Option<std::fs::File>>>,
     _audit_watcher: Option<WorkspaceAuditWatcher>,
 }
 
@@ -207,6 +216,17 @@ impl SandboxSession {
 
             // Mount requested toolchains and extra read-only directories Read & Execute ONLY
             let mut rx_roots = collect_toolchain_roots(&config.toolchains);
+            for extra_rw in &config.rw_extra_dirs {
+                if extra_rw.exists() {
+                    if let Err(err) = dacl_guard.grant_directory_rw(extra_rw, ac.psid()) {
+                        warn!(
+                            path = %extra_rw.display(),
+                            error = %err,
+                            "Failed to grant extra RW dir to AppContainer"
+                        );
+                    }
+                }
+            }
             for extra_ro in &config.readonly_mounts {
                 if extra_ro.exists() && !rx_roots.contains(extra_ro) {
                     rx_roots.push(extra_ro.clone());
@@ -328,9 +348,20 @@ impl SandboxSession {
             effective_args.push(format!("--user-data-dir={}", ud.display()));
         }
 
+        let (stdin_writer_opt, child_stdio_pipes) =
+            if let Some(ref log_path) = config.capture_output_log {
+                let pipes = create_captured_stdio_pipes(log_path)?;
+                (
+                    Some(Mutex::new(Some(pipes.parent_stdin_write))),
+                    Some((pipes.child_stdin_read, pipes.child_stdout_write)),
+                )
+            } else {
+                (None, None)
+            };
+
         let full_cmdline = build_command_line(&config.command, &effective_args);
         let ac_psid = appcontainer.as_ref().map(|a| a.psid()).unwrap_or_default();
-        let (process_handle, thread_handle, root_pid) = spawn_appcontainer_process(
+        let spawn_res = spawn_appcontainer_process(
             &full_cmdline,
             &work_dir,
             &env_block,
@@ -346,8 +377,18 @@ impl SandboxSession {
                 allow_webcam: config.allow_webcam,
                 allow_microphone: config.allow_microphone,
                 allow_location: config.allow_location,
+                stdio_pipes: child_stdio_pipes,
             },
-        )?;
+        );
+        // Close parent copies of child pipe handles immediately so EOF propagates cleanly on exit.
+        if let Some((h_in, h_out)) = child_stdio_pipes {
+            // SAFETY: Both handles were created by `create_captured_stdio_pipes` and duplicated to child.
+            unsafe {
+                let _ = CloseHandle(h_in);
+                let _ = CloseHandle(h_out);
+            }
+        }
+        let (process_handle, thread_handle, root_pid) = spawn_res?;
 
         // 10. Assign suspended process to Job Object, then resume execution!
         {
@@ -398,8 +439,38 @@ impl SandboxSession {
             vfs,
             cow_stage,
             honeypot,
+            stdin_writer: stdin_writer_opt,
             _audit_watcher: audit_watcher,
         })
+    }
+
+    /// Writes `text` directly into the sandboxed child's piped `stdin`.
+    pub fn send_stdin(&self, text: &str) -> Result<()> {
+        let Some(ref lock) = self.stdin_writer else {
+            return Err(AzezError::Config(
+                "This sandbox was not launched with piped stdin capture enabled.".to_string(),
+            ));
+        };
+        let mut guard = lock
+            .lock()
+            .map_err(|_| AzezError::Config("stdin writer lock poisoned".to_string()))?;
+        let Some(ref mut file) = *guard else {
+            return Err(AzezError::Config(
+                "stdin pipe is already closed.".to_string(),
+            ));
+        };
+        file.write_all(text.as_bytes())?;
+        file.flush()?;
+        Ok(())
+    }
+
+    /// Closes the sandboxed child's `stdin` pipe so non-interactive tools see EOF.
+    pub fn close_stdin(&self) {
+        if let Some(ref lock) = self.stdin_writer {
+            if let Ok(mut guard) = lock.lock() {
+                *guard = None;
+            }
+        }
     }
 
     pub fn appcontainer_sid(&self) -> &str {
@@ -663,6 +734,96 @@ fn quote_win32_arg(arg: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+struct CapturedStdioPipes {
+    parent_stdin_write: std::fs::File,
+    child_stdin_read: HANDLE,
+    child_stdout_write: HANDLE,
+}
+
+fn create_captured_stdio_pipes(log_path: &Path) -> Result<CapturedStdioPipes> {
+    if let Some(parent) = log_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(log_path)?;
+
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: true.into(),
+    };
+
+    let mut child_stdin_read = HANDLE::default();
+    let mut parent_stdin_write_h = HANDLE::default();
+    let mut parent_stdout_read_h = HANDLE::default();
+    let mut child_stdout_write = HANDLE::default();
+
+    // SAFETY: Standard Win32 `CreatePipe` + `SetHandleInformation` ensuring ONLY child pipe ends
+    // are inheritable while parent pipe ends stay non-inheritable.
+    unsafe {
+        CreatePipe(
+            &mut child_stdin_read,
+            &mut parent_stdin_write_h,
+            Some(&sa),
+            0,
+        )
+        .map_err(|e| AzezError::Win32 {
+            context: "CreatePipe(stdin)",
+            source: e,
+        })?;
+        let _ = SetHandleInformation(
+            parent_stdin_write_h,
+            HANDLE_FLAG_INHERIT.0,
+            Default::default(),
+        );
+
+        if let Err(e) = CreatePipe(
+            &mut parent_stdout_read_h,
+            &mut child_stdout_write,
+            Some(&sa),
+            0,
+        ) {
+            let _ = CloseHandle(child_stdin_read);
+            let _ = CloseHandle(parent_stdin_write_h);
+            return Err(AzezError::Win32 {
+                context: "CreatePipe(stdout)",
+                source: e,
+            });
+        }
+        let _ = SetHandleInformation(
+            parent_stdout_read_h,
+            HANDLE_FLAG_INHERIT.0,
+            Default::default(),
+        );
+
+        let parent_stdin_write = std::fs::File::from_raw_handle(parent_stdin_write_h.0);
+        let mut parent_stdout_read = std::fs::File::from_raw_handle(parent_stdout_read_h.0);
+
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            loop {
+                match parent_stdout_read.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let _ = log_file.write_all(&buf[..n]);
+                        let _ = log_file.flush();
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Ok(CapturedStdioPipes {
+            parent_stdin_write,
+            child_stdin_read,
+            child_stdout_write,
+        })
+    }
+}
+
 struct SpawnHardening<'a> {
     allow_internet: bool,
     prohibit_dynamic_code: bool,
@@ -673,6 +834,7 @@ struct SpawnHardening<'a> {
     allow_webcam: bool,
     allow_microphone: bool,
     allow_location: bool,
+    stdio_pipes: Option<(HANDLE, HANDLE)>,
 }
 
 /// Spawns a suspended child process inside the AppContainer with Security Capabilities,
@@ -776,6 +938,13 @@ fn spawn_appcontainer_process(
     if bno_info.is_some() {
         attr_count += 1;
     }
+    let mut inherited_handles: [HANDLE; 2] = match hardening.stdio_pipes {
+        Some((h_in, h_out)) => [h_in, h_out],
+        None => [HANDLE::default(), HANDLE::default()],
+    };
+    if hardening.stdio_pipes.is_some() {
+        attr_count += 1;
+    }
     let mut list_size: usize = 0;
 
     unsafe {
@@ -852,6 +1021,43 @@ fn spawn_appcontainer_process(
             }
         }
 
+        if hardening.stdio_pipes.is_some() {
+            if let Err(err) = UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                Some(inherited_handles.as_mut_ptr().cast()),
+                size_of::<[HANDLE; 2]>(),
+                None,
+                None,
+            ) {
+                warn!(error = %err, "Handle-list attribute not accepted; falling back to standard inheritance");
+            }
+        }
+
+        let (dw_flags, w_show, h_in, h_out, h_err, inherit_handles, extra_flags) =
+            if let Some((cin, cout)) = hardening.stdio_pipes {
+                (
+                    STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
+                    SW_HIDE.0 as u16,
+                    cin,
+                    cout,
+                    cout,
+                    true,
+                    CREATE_NO_WINDOW,
+                )
+            } else {
+                (
+                    STARTF_USESHOWWINDOW,
+                    SW_SHOWNORMAL.0 as u16,
+                    HANDLE::default(),
+                    HANDLE::default(),
+                    HANDLE::default(),
+                    false,
+                    Default::default(),
+                )
+            };
+
         let si = STARTUPINFOEXW {
             StartupInfo: STARTUPINFOW {
                 cb: if attr_count > 0 {
@@ -859,8 +1065,11 @@ fn spawn_appcontainer_process(
                 } else {
                     size_of::<STARTUPINFOW>() as u32
                 },
-                dwFlags: STARTF_USESHOWWINDOW,
-                wShowWindow: SW_SHOWNORMAL.0 as u16,
+                dwFlags: dw_flags,
+                wShowWindow: w_show,
+                hStdInput: h_in,
+                hStdOutput: h_out,
+                hStdError: h_err,
                 ..Default::default()
             },
             lpAttributeList: if attr_count > 0 {
@@ -875,9 +1084,12 @@ fn spawn_appcontainer_process(
         let mut pi = PROCESS_INFORMATION::default();
 
         let creation_flags = if attr_count > 0 {
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_SUSPENDED
+                | CREATE_UNICODE_ENVIRONMENT
+                | extra_flags
         } else {
-            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | extra_flags
         };
 
         let create_res = CreateProcessW(
@@ -885,7 +1097,7 @@ fn spawn_appcontainer_process(
             PWSTR(cmd_wide.as_mut_ptr()),
             None,
             None,
-            false,
+            inherit_handles,
             creation_flags,
             Some(env_block.as_ptr().cast()),
             PCWSTR(h_workdir.as_ptr()),

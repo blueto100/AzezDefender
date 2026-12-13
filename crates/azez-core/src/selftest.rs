@@ -370,6 +370,8 @@ pub fn run_redteam_selftest(probe_exe: &std::path::Path) -> Result<SelfTestRepor
         uipi_restrict: true,
         working_dir_override: None,
         allow_localhost_loopback: false,
+        capture_output_log: None,
+        rw_extra_dirs: Vec::new(),
     };
 
     let session = SandboxSession::launch(cfg)?;
@@ -510,6 +512,8 @@ echo trip > "%USERPROFILE%\.env.production" 2>nul
         uipi_restrict: true,
         working_dir_override: None,
         allow_localhost_loopback: false,
+        capture_output_log: None,
+        rw_extra_dirs: Vec::new(),
     };
 
     let session = SandboxSession::launch(cfg)?;

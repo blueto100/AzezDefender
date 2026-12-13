@@ -108,6 +108,13 @@ pub struct SandboxConfig {
     /// Allow localhost loopback (`127.0.0.1`) connections (default `false` — blocked by AppContainer!).
     #[serde(default)]
     pub allow_localhost_loopback: bool,
+    /// Optional log file path for piped child stdio capture (`stdout` + `stderr` streamed
+    /// continuously, `stdin` kept open for interactive `send_stdin` follow-ups, `CREATE_NO_WINDOW`).
+    #[serde(default)]
+    pub capture_output_log: Option<PathBuf>,
+    /// Optional additional directories granted Read/Write access (e.g., Git `.git` common dir for worktrees).
+    #[serde(default)]
+    pub rw_extra_dirs: Vec<PathBuf>,
 }
 
 fn default_true_cfg() -> bool {
@@ -146,6 +153,8 @@ impl Default for SandboxConfig {
             uipi_restrict: true,
             working_dir_override: None,
             allow_localhost_loopback: false,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         }
     }
 }
@@ -220,6 +229,8 @@ impl SandboxProfile {
             uipi_restrict: true,
             working_dir_override: None,
             allow_localhost_loopback: false,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         }
     }
 

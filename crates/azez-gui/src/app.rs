@@ -18,13 +18,13 @@ use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
     cleanup_stale_acls, compute_auto_split, create_windows_shortcut, desktop_dir,
     detect_host_hardware, ensure_named_instance, install_context_menu, is_context_menu_installed,
-    launch_cloned_instance, list_named_instances, normalize_instance_name, pending_journal_count,
-    remove_context_menu, run_redteam_selftest, save_fleet_state, scan_installed_apps,
-    snapshot_named_instance, verify_egress_ip, wipe_named_instance, AuditEventKind, BorderColor,
-    CloneInstanceConfig, CloneIsolationMode, CowDiff, DevicePersona, FleetInstanceSnapshot,
-    FleetStateFile, GeoRegion, HostHardwareInfo, IndexedApp, NamedInstanceConfig,
-    NamedInstanceSummary, RegionalProxyPool, SandboxConfig, SandboxSession, SandboxTelemetry,
-    SelfTestReport, ShortcutSpec, TargetScope, ToolchainKind,
+    launch_cloned_instance, list_active_sessions, list_named_instances, normalize_instance_name,
+    pending_journal_count, remove_context_menu, run_redteam_selftest, save_fleet_state,
+    scan_installed_apps, send_session_command, snapshot_named_instance, verify_egress_ip,
+    wipe_named_instance, AuditEventKind, BorderColor, CloneInstanceConfig, CloneIsolationMode,
+    CowDiff, DevicePersona, FleetInstanceSnapshot, FleetStateFile, GeoRegion, HostHardwareInfo,
+    IndexedApp, NamedInstanceConfig, NamedInstanceSummary, RegionalProxyPool, SandboxConfig,
+    SandboxSession, SandboxTelemetry, SelfTestReport, ShortcutSpec, TargetScope, ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Vec2, ViewportCommand};
@@ -711,6 +711,8 @@ impl AzezApp {
             uipi_restrict: true,
             working_dir_override: None,
             allow_localhost_loopback: self.allow_localhost_loopback,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         };
 
         match SandboxSession::launch(cfg) {
@@ -2307,6 +2309,107 @@ impl AzezApp {
         });
 
         ui.add_space(12.0);
+
+        // Live MCP Fleet & External Sessions (discovered from `%LOCALAPPDATA%\AzezDefender\active_sessions\`)
+        let mcp_sessions = list_active_sessions();
+        if !mcp_sessions.is_empty() {
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "LIVE MCP FLEET & EXTERNAL SESSIONS ({} ACTIVE)",
+                            mcp_sessions.len()
+                        ))
+                        .size(11.0)
+                        .strong()
+                        .color(cyan()),
+                    );
+                    status_pill(ui, "MCP LIVE", emerald(), emerald_tint());
+                });
+                ui.add_space(6.0);
+                for ext in &mcp_sessions {
+                    egui::Frame::new()
+                        .fill(bg_canvas())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(&ext.label)
+                                        .strong()
+                                        .size(12.5)
+                                        .color(text_primary()),
+                                );
+                                let is_frozen = ext.state == "frozen";
+                                status_pill(
+                                    ui,
+                                    &ext.state.to_uppercase(),
+                                    if is_frozen { amber() } else { emerald() },
+                                    if is_frozen {
+                                        amber_tint()
+                                    } else {
+                                        emerald_tint()
+                                    },
+                                );
+                                if let Some(ref br) = ext.branch {
+                                    ui.label(
+                                        RichText::new(format!("branch: {br}"))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(cyan()),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "PID {} | RAM {:.1}/{} MB | CPU cap {}%",
+                                        ext.pid, ext.ram_mb, ext.ram_cap_mb, ext.cpu_cap_pct
+                                    ))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(text_secondary()),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Kill")
+                                                        .size(11.0)
+                                                        .color(Color32::WHITE),
+                                                )
+                                                .fill(crimson()),
+                                            )
+                                            .clicked()
+                                        {
+                                            let _ = send_session_command(&ext.session_id, "kill");
+                                            self.status_banner = Some((
+                                                format!("Sent Kill signal to {}.", ext.label),
+                                                crimson(),
+                                            ));
+                                        }
+                                        let freeze_lbl =
+                                            if is_frozen { "Resume" } else { "Freeze" };
+                                        if ui.small_button(freeze_lbl).clicked() {
+                                            let cmd = if is_frozen { "resume" } else { "freeze" };
+                                            let _ = send_session_command(&ext.session_id, cmd);
+                                            self.status_banner = Some((
+                                                format!("Sent {freeze_lbl} to {}.", ext.label),
+                                                amber(),
+                                            ));
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    ui.add_space(4.0);
+                }
+            });
+            ui.add_space(12.0);
+        }
 
         if self.instances.is_empty() {
             card_frame().show(ui, |ui| {

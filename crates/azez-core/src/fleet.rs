@@ -218,6 +218,150 @@ pub fn save_fleet_state(state: &FleetStateFile) -> Result<()> {
     Ok(())
 }
 
+/// Live external session metadata written to `%LOCALAPPDATA%\AzezDefender\active_sessions\<id>.json`
+/// by `azz mcp` (or CLI sessions) so `azez-ui.exe` can display and control all live MCP-orchestrated
+/// workers and sandboxes in real time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveExternalSession {
+    pub session_id: String,
+    pub label: String,
+    pub source: String,
+    pub slot: Option<usize>,
+    pub account: Option<String>,
+    pub pid: u32,
+    pub branch: Option<String>,
+    pub worktree_path: Option<String>,
+    pub log_path: Option<String>,
+    pub state: String,
+    pub cpu_pct: f64,
+    pub cpu_cap_pct: u32,
+    pub ram_mb: f64,
+    pub ram_cap_mb: u64,
+    pub egress: String,
+    pub updated_epoch_secs: u64,
+}
+
+/// Directory storing live external session JSON files (`%LOCALAPPDATA%\AzezDefender\active_sessions`).
+pub fn active_sessions_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("AzezDefender")
+        .join("active_sessions")
+}
+
+/// Atomically writes a live external session snapshot for GUI discovery.
+pub fn write_active_session(session: &ActiveExternalSession) -> Result<()> {
+    let dir = active_sessions_dir();
+    std::fs::create_dir_all(&dir)?;
+    let safe_id: String = session
+        .session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dest = dir.join(format!("{safe_id}.json"));
+    let tmp = dir.join(format!("{safe_id}.json.tmp"));
+    let json = serde_json::to_string_pretty(session)
+        .map_err(|e| crate::error::AzezError::Config(e.to_string()))?;
+    std::fs::write(&tmp, json)?;
+    let _ = std::fs::rename(&tmp, &dest);
+    Ok(())
+}
+
+/// Removes an active external session snapshot and any pending control file.
+pub fn remove_active_session(session_id: &str) {
+    let dir = active_sessions_dir();
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.json")));
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.cmd")));
+}
+
+/// Lists all fresh live external sessions (filtering out stale records older than 60s).
+pub fn list_active_sessions() -> Vec<ActiveExternalSession> {
+    let dir = active_sessions_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            if let Ok(rec) = serde_json::from_str::<ActiveExternalSession>(&raw) {
+                if now.saturating_sub(rec.updated_epoch_secs) <= 60 {
+                    out.push(rec);
+                } else {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.slot.cmp(&b.slot).then_with(|| a.label.cmp(&b.label)));
+    out
+}
+
+/// Writes a control command (`"freeze"`, `"resume"`, or `"kill"`) from `azez-ui` to an external MCP session.
+pub fn send_session_command(session_id: &str, cmd: &str) -> Result<()> {
+    let dir = active_sessions_dir();
+    std::fs::create_dir_all(&dir)?;
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    std::fs::write(dir.join(format!("{safe_id}.cmd")), cmd.trim())?;
+    Ok(())
+}
+
+/// Polls and atomically consumes a pending GUI control command for `session_id`, if any.
+pub fn take_session_command(session_id: &str) -> Option<String> {
+    let dir = active_sessions_dir();
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cmd_path = dir.join(format!("{safe_id}.cmd"));
+    let raw = std::fs::read_to_string(&cmd_path).ok()?;
+    let _ = std::fs::remove_file(&cmd_path);
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

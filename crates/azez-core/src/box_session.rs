@@ -347,6 +347,8 @@ impl BoxSession {
             uipi_restrict: true,
             working_dir_override: None,
             allow_localhost_loopback: self.config.allow_localhost_loopback,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         };
 
         let sess = SandboxSession::launch(cfg)?;
@@ -413,6 +415,8 @@ impl BoxSession {
                 self.config.target.path().to_path_buf()
             }),
             allow_localhost_loopback: self.config.allow_localhost_loopback,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         };
 
         let sess = SandboxSession::launch(cfg)?;

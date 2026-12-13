@@ -483,11 +483,12 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "azez-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "azez-core",
  "azez-firewall",
+ "azez-mcp",
  "chrono",
  "clap",
  "colored",
@@ -501,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "azez-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "azez-firewall",
@@ -522,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "azez-firewall"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -534,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "azez-gui"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "azez-core",
@@ -553,8 +554,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "azez-mcp"
+version = "0.1.3"
+dependencies = [
+ "anyhow",
+ "azez-core",
+ "azez-firewall",
+ "chrono",
+ "dirs",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "uuid",
+]
+
+[[package]]
 name = "azez-shellext"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "windows",
  "windows-core 0.58.0",

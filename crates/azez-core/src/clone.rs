@@ -284,6 +284,8 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         uipi_restrict: full_sandbox,
         working_dir_override: shared_work_dir.or_else(|| app_path.parent().map(PathBuf::from)),
         allow_localhost_loopback: !full_sandbox,
+        capture_output_log: None,
+        rw_extra_dirs: Vec::new(),
     };
 
     SandboxSession::launch(sandbox_cfg)

@@ -233,6 +233,8 @@ impl DetonationSession {
             uipi_restrict: true,
             working_dir_override: None,
             allow_localhost_loopback: false,
+            capture_output_log: None,
+            rw_extra_dirs: Vec::new(),
         };
 
         let session = SandboxSession::launch(sandbox_cfg)?;

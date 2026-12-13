@@ -102,6 +102,11 @@ enum Commands {
     Profiles,
     /// Auto-detect installed developer toolchains available for Read & Execute ONLY mounting.
     Toolchains,
+    /// Native Model Context Protocol (MCP) stdio server for AI fleets, sandboxes & Git worktrees (`azz mcp`, `azz mcp install`, `azz mcp check`).
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
     /// Sudo-Simple Shorthand Mode: `azez claude`, `azez codex`, `azez python bot.py`.
     /// Locks R/W to current directory, auto-mounts required toolchains Read-Only, and enables all shields.
     #[command(external_subcommand)]
@@ -399,6 +404,20 @@ struct CloneArgs {
     args: Vec<String>,
 }
 
+#[derive(Subcommand)]
+enum McpAction {
+    /// Run the JSON-RPC 2.0 MCP stdio server (default when running bare `azz mcp`).
+    Serve,
+    /// Register `azez-defender` in Antigravity (`.agents/mcp_config.json`), Claude Code (`.mcp.json`), and/or Cursor (`.cursor/mcp.json`).
+    Install {
+        /// Target MCP host config: all | agy | claude | cursor
+        #[arg(long, default_value = "all")]
+        target: String,
+    },
+    /// Run a live JSON-RPC loopback self-test verifying `initialize`, `tools/list`, `get_fleet_status`, and zero stdout pollution.
+    Check,
+}
+
 #[derive(Args)]
 struct IntegrateArgs {
     /// Install per-user Windows Explorer Right-Click "Run Isolated in AzezDefender" menu (no Admin UAC required).
@@ -410,7 +429,9 @@ struct IntegrateArgs {
 }
 
 fn main() -> Result<()> {
+    // Route all tracing diagnostics strictly to stderr so `stdout` stays 100% clean for piping and `azz mcp`.
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
@@ -458,7 +479,40 @@ fn main() -> Result<()> {
         Commands::Cleanup => cmd_cleanup(),
         Commands::Profiles => cmd_profiles(),
         Commands::Toolchains => cmd_toolchains(),
+        Commands::Mcp { action } => cmd_mcp(action),
         Commands::External(ext_cmd) => cmd_shorthand(ext_cmd),
+    }
+}
+
+fn cmd_mcp(action: Option<McpAction>) -> Result<()> {
+    match action.unwrap_or(McpAction::Serve) {
+        McpAction::Serve => azez_mcp::run_stdio_server(),
+        McpAction::Install { target } => {
+            let parsed = azez_mcp::McpInstallTarget::parse(&target)?;
+            let exe = std::env::current_exe().context("Cannot resolve azz.exe path")?;
+            let cwd =
+                std::env::current_dir().context("Cannot resolve current workspace directory")?;
+            let paths = azez_mcp::install_mcp_configs(&cwd, &exe, parsed)?;
+            println!(
+                "{} Registered AzezDefender MCP server (`{}`):",
+                "[MCP]".green().bold(),
+                exe.display()
+            );
+            for p in paths {
+                println!("  - {}", p.display());
+            }
+            println!("\nRun `/mcp` in Antigravity or reload your MCP host to activate all 10 AzezDefender tools.");
+            Ok(())
+        }
+        McpAction::Check => {
+            let exe = std::env::current_exe().context("Cannot resolve azz.exe path")?;
+            let tool_count = azez_mcp::run_mcp_loopback_check(&exe)?;
+            println!(
+                "{} MCP JSON-RPC 2.0 loopback PASS ({tool_count} tools verified, 0 bytes stdout pollution).",
+                "[PASS]".green().bold()
+            );
+            Ok(())
+        }
     }
 }
 

@@ -72,6 +72,34 @@ azz test
 
 ---
 
+## MCP Swarm Server (Works With Claude, Cursor, Windsurf, `agy`)
+
+Turn any Frontier AI model into a Tech Lead that orchestrates parallel local/small-model workers inside isolated Windows AppContainers and Git worktrees—zero Python glue, zero VMs:
+
+```powershell
+winget install azez
+azz mcp install
+```
+
+Or add directly to any MCP client config (`.agents/mcp_config.json`, `.mcp.json`, `.cursor/mcp.json`, Claude Desktop, Windsurf):
+
+```json
+{
+  "mcpServers": {
+    "azez-defender": {
+      "command": "azz",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- **Frontier Architect + Sandboxed Worker Swarm:** Fan out up to 20 parallel Git worktree workers (`dispatch_swarm` / `dispatch_task`) using local Ollama models (`ollama:qwen2.5-coder:7b`), `python`, `pytest`, `cargo`, `claude`, `codex`, or custom CLIs across isolated `@profile` vaults.
+- **Hard Kernel Guardrails:** Every worker runs inside a Windows AppContainer + Job Object with single-worktree NTFS DACLs and automatic CPU/RAM splitting (`FleetResourceManager`), so hallucinating models cannot corrupt sibling files or freeze Windows.
+- **Review Before Merge:** Inspect live worker output (`read_agent_output`, `collect_swarm_results`) and `git diff` patches (`get_agent_diff`), then cleanly apply or burn each branch (`merge_or_discard_slot`).
+
+---
+
 ## Why AzezDefender?
 
 Prompt rules (`.agentignore`) fail as soon as an AI agent reads a prompt-injected file or web page. Docker and WSL2 consume gigabytes of RAM, and `Windows Sandbox` isn't even available on Windows Home. Legacy sandboxes rely on aging kernel `.sys` drivers that hook syscalls and slow down disk I/O.

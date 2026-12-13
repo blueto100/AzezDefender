@@ -90,7 +90,7 @@
         <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="/github" target="_blank" rel="noopener">GitHub</a>
       </nav>
       <a href="/download" class="bg-primary-container text-on-primary-container font-bold text-xs md:text-sm uppercase tracking-wider px-5 py-3 hover:bg-black transition-colors">
-        Download v0.1.2
+        Download v0.1.3
       </a>
     </div>
   </header>
@@ -130,7 +130,7 @@
       <div class="flex flex-wrap justify-center gap-4 mb-16">
         <a href="/download" class="bg-black text-white px-8 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hover:bg-primary-container transition-colors inline-flex items-center gap-2">
           <span class="material-symbols-outlined text-[18px]">download</span>
-          Download Portable ZIP (v0.1.2 · Win 10/11 Home &amp; Pro)
+          Download Portable ZIP (v0.1.3 · Win 10/11 Home &amp; Pro)
         </a>
         <a href="/github" target="_blank" rel="noopener" class="bg-white text-black border border-black px-6 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center gap-2">
           View Source on GitHub
@@ -145,20 +145,20 @@
             <span class="w-2.5 h-2.5 bg-primary-container inline-block"></span>
             <span class="w-2.5 h-2.5 bg-zinc-500 inline-block"></span>
             <span class="w-2.5 h-2.5 bg-zinc-700 inline-block"></span>
-            <span class="ml-2 uppercase tracking-wider">PowerShell — AzezDefender v0.1.2</span>
+            <span class="ml-2 uppercase tracking-wider">PowerShell — AzezDefender v0.1.3</span>
           </div>
           <span class="text-green-400 font-bold uppercase text-[10px]">AppContainer Active</span>
         </div>
-        <pre class="p-5 md:p-6 font-mono text-xs md:text-sm leading-relaxed overflow-x-auto text-zinc-200"><span class="text-zinc-500"># 1. Lock an AI coding agent strictly to the current folder (&lt;25ms cold start)</span>
+        <pre class="p-5 md:p-6 font-mono text-xs md:text-sm leading-relaxed overflow-x-auto text-zinc-200"><span class="text-zinc-500"># 1. Register native MCP Swarm Server for Claude, Cursor, Windsurf &amp; agy</span>
+<span class="text-primary-container font-bold">PS&gt;</span> azz mcp install
+<span class="text-green-400 font-bold">[MCP] Registered AzezDefender MCP server (13 sandbox &amp; swarm tools ready)</span>
+
+<span class="text-zinc-500"># 2. Lock any AI coding agent strictly to the current folder (&lt;25ms cold start)</span>
 <span class="text-primary-container font-bold">PS&gt;</span> azz claude
 <span class="text-zinc-400">[azz] isolated pid=14820 startup=19ms net=AI Allowlist scope=.\my-repo</span>
 
-<span class="text-zinc-500"># 2. Shadow Copy-on-Write Time Machine (Diff + 1-Click Accept or Rollback)</span>
+<span class="text-zinc-500"># 3. Shadow Copy-on-Write Time Machine (Diff + 1-Click Accept or Rollback)</span>
 <span class="text-primary-container font-bold">PS&gt;</span> azz -s python refactor.py
-
-<span class="text-zinc-500"># 3. Launch mutually blind cloned accounts sharing one folder + separate proxies</span>
-<span class="text-primary-container font-bold">PS&gt;</span> azz clone App.exe '@us' --shared-dir .\shared --proxy socks5://127.0.0.1:1081 --strict-egress
-<span class="text-primary-container font-bold">PS&gt;</span> azz fleet split --reserve-cpu 30 --reserve-ram 8192M
 
 <span class="text-zinc-500"># 4. Run the live 12-Attack Red-Team Kernel Self-Test</span>
 <span class="text-primary-container font-bold">PS&gt;</span> azz test
@@ -178,6 +178,12 @@
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter">
+        <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz mcp / azz mcp install</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Native MCP Worker Swarm</h3>
+          <p class="text-sm text-secondary leading-relaxed flex-grow">Let Claude, Cursor, Windsurf, or <code class="font-mono text-xs bg-[#F2F2F2] px-1">agy</code> fan out 20 parallel local/small-model workers (<code class="font-mono text-xs bg-[#F2F2F2] px-1">ollama</code>, <code class="font-mono text-xs bg-[#F2F2F2] px-1">python</code>, <code class="font-mono text-xs bg-[#F2F2F2] px-1">cargo</code>) across isolated Git worktrees with hard AppContainer + CPU/RAM ceilings.</p>
+        </div>
+
         <div class="bg-white border border-black p-8 hard-shadow hard-shadow-hover flex flex-col">
           <span class="font-mono text-xs font-bold text-primary uppercase mb-3">azz claude / azz agy / azz codex</span>
           <h3 class="font-display font-bold text-lg uppercase mb-3">AI Agent Kernel Jail</h3>
