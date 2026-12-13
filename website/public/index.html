@@ -47,6 +47,9 @@
     };
   </script>
   <style>
+    html, body {
+      overflow-x: hidden;
+    }
     body {
       background-color: #fff8f7;
       background-image: radial-gradient(#F2F2F2 1px, transparent 1px);
@@ -71,68 +74,81 @@
 <body class="text-on-background" id="top">
   <!-- TopNavBar -->
   <header class="w-full top-0 sticky z-50 bg-background border-b border-on-surface">
-    <div class="max-w-[1280px] mx-auto flex justify-between items-center px-margin-mobile md:px-margin-desktop py-base">
-      <div class="flex items-center gap-3">
-        <a href="https://azezify.com" class="flex items-center gap-3 group">
-          <svg class="h-8 w-8 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <div class="max-w-[1280px] mx-auto flex justify-between items-center gap-2 px-margin-mobile md:px-margin-desktop py-base">
+      <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+        <a href="https://azezify.com" class="flex items-center gap-2 sm:gap-3 group shrink-0">
+          <svg class="h-7 w-7 sm:h-8 sm:w-8 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M50 10L90 90H70L50 45L30 90H10L50 10Z" fill="currentColor" />
             <path d="M50 45L60 68H40L50 45Z" fill="#e31b23" />
           </svg>
-          <span class="font-display font-bold text-xl text-primary uppercase tracking-tighter">azezify</span>
+          <span class="font-display font-bold text-lg sm:text-xl text-primary uppercase tracking-tighter">azezify</span>
         </a>
         <span class="text-on-surface opacity-30 font-mono">/</span>
-        <span class="font-mono text-sm font-bold uppercase tracking-wider text-black">defender</span>
+        <span class="font-mono text-xs sm:text-sm font-bold uppercase tracking-wider text-black truncate">defender</span>
       </div>
       <nav class="hidden md:flex gap-8 items-center">
         <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="https://azezify.com">Azezify</a>
         <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#features">Features</a>
         <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#compare">Compare</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#stats">Stats</a>
         <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="/github" target="_blank" rel="noopener">GitHub</a>
       </nav>
-      <a href="/download" class="bg-primary-container text-on-primary-container font-bold text-xs md:text-sm uppercase tracking-wider px-5 py-3 hover:bg-black transition-colors">
-        Download v0.1.4
-      </a>
+      <div class="flex items-center gap-2 shrink-0">
+        <a href="/download" class="bg-primary-container text-on-primary-container font-bold text-[11px] sm:text-xs md:text-sm uppercase tracking-wider px-3 py-2 sm:px-5 sm:py-3 hover:bg-black transition-colors whitespace-nowrap">
+          Download
+        </a>
+        <button onclick="document.getElementById('mobile-nav').classList.toggle('hidden')" aria-label="Toggle Menu" class="md:hidden p-2 border border-black bg-white text-black cursor-pointer flex items-center justify-center">
+          <span class="material-symbols-outlined text-[20px]">menu</span>
+        </button>
+      </div>
     </div>
+    <nav id="mobile-nav" class="hidden md:hidden border-t border-black bg-white px-margin-mobile py-4 flex flex-col gap-3">
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="https://azezify.com">Azezify Home</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="#features">Features</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="#compare">Compare</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="#stats">Live Stats</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="/github" target="_blank" rel="noopener">GitHub</a>
+    </nav>
   </header>
 
   <main>
     <!-- Hero Section -->
-    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop pt-20 pb-24 flex flex-col items-center text-center">
-      <div class="inline-block bg-primary text-white font-bold text-xs px-4 py-1.5 mb-8 tracking-widest uppercase">
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop pt-12 sm:pt-20 pb-16 sm:pb-24 flex flex-col items-center text-center">
+      <div class="inline-block bg-primary text-white font-bold text-[10px] sm:text-xs px-3 sm:px-4 py-1.5 mb-6 sm:mb-8 tracking-widest uppercase">
         Zero VMs · Zero Kernel Drivers · Win 10/11 Home &amp; Pro
       </div>
-      <h1 class="font-display font-extrabold text-4xl md:text-6xl max-w-4xl mb-6 leading-tight tracking-tight uppercase">
+      <h1 class="font-display font-extrabold text-3xl sm:text-4xl md:text-6xl max-w-4xl mb-5 sm:mb-6 leading-tight tracking-tight uppercase break-words">
         Azez<span class="text-primary-container">Defender</span> (<span class="font-mono lowercase">azz</span>)
       </h1>
-      <p class="text-base md:text-lg text-secondary max-w-2xl mb-10 leading-relaxed">
+      <p class="text-sm sm:text-base md:text-lg text-secondary max-w-2xl mb-8 sm:mb-10 leading-relaxed">
         Zero-overhead native Windows containment for AI agents, untrusted binaries, and blind multi-account fleets — enforced directly in the Windows NT kernel.
       </p>
 
       <!-- Install Command Card -->
-      <div class="w-full max-w-2xl bg-white border border-black hard-shadow text-left mb-8">
+      <div class="w-full max-w-2xl bg-white border border-black hard-shadow text-left mb-6 sm:mb-8">
         <div class="flex border-b border-black bg-[#F2F2F2]">
-          <button id="tab-winget" onclick="setTab('winget')" class="flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer">
-            WinGet (Recommended)
+          <button id="tab-winget" onclick="setTab('winget')" class="flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer">
+            WinGet
           </button>
-          <button id="tab-ps" onclick="setTab('ps')" class="flex-1 py-3 px-4 font-bold text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer">
-            PowerShell 1-Liner (Instant)
+          <button id="tab-ps" onclick="setTab('ps')" class="flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer">
+            PowerShell 1-Liner
           </button>
         </div>
-        <div class="flex items-center justify-between gap-4 p-4 md:p-5 bg-white">
-          <code id="install-cmd" class="font-mono text-sm md:text-base font-semibold text-black overflow-x-auto whitespace-nowrap">winget install azez</code>
-          <button id="copy-btn" onclick="copyCmd()" class="bg-black text-white px-4 py-2 font-bold text-xs uppercase tracking-widest hover:bg-primary-container transition-colors flex-shrink-0 cursor-pointer">
+        <div class="flex items-center justify-between gap-3 p-3.5 sm:p-5 bg-white">
+          <code id="install-cmd" class="font-mono text-xs sm:text-sm md:text-base font-semibold text-black overflow-x-auto whitespace-nowrap min-w-0 flex-1">winget install azez</code>
+          <button id="copy-btn" onclick="copyCmd()" class="bg-black text-white px-3.5 sm:px-4 py-2 font-bold text-xs uppercase tracking-widest hover:bg-primary-container transition-colors shrink-0 cursor-pointer">
             Copy
           </button>
         </div>
       </div>
 
       <!-- Primary CTA -->
-      <div class="flex flex-wrap justify-center gap-4 mb-16">
-        <a href="/download" class="bg-black text-white px-8 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hover:bg-primary-container transition-colors inline-flex items-center gap-2">
+      <div class="flex flex-col sm:flex-row flex-wrap justify-center gap-3 sm:gap-4 mb-12 sm:mb-16 w-full sm:w-auto">
+        <a href="/download" class="bg-black text-white px-6 sm:px-8 py-3.5 sm:py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hover:bg-primary-container transition-colors inline-flex items-center justify-center gap-2 w-full sm:w-auto">
           <span class="material-symbols-outlined text-[18px]">download</span>
-          Download Portable ZIP (v0.1.4 · Win 10/11 Home &amp; Pro)
+          Download ZIP (v0.1.4 · Win 10/11)
         </a>
-        <a href="/github" target="_blank" rel="noopener" class="bg-white text-black border border-black px-6 py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center gap-2">
+        <a href="/github" target="_blank" rel="noopener" class="bg-white text-black border border-black px-6 py-3.5 sm:py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center justify-center gap-2 w-full sm:w-auto">
           View Source on GitHub
           <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
         </a>
@@ -145,8 +161,8 @@
     </section>
 
     <!-- Features Section -->
-    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-24 border-t border-on-surface" id="features">
-      <div class="flex justify-between items-end mb-14">
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 sm:py-24 border-t border-on-surface" id="features">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-3 mb-10 sm:mb-14">
         <div>
           <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">Kernel Isolation Capabilities</h2>
           <p class="text-sm md:text-base text-secondary">Documented Win32 NT primitives — zero .sys drivers, zero Hyper-V VMs, 0% idle tax.</p>
@@ -202,8 +218,8 @@
     </section>
 
     <!-- Comparison Table Section -->
-    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-24 border-t border-on-surface" id="compare">
-      <div class="flex justify-between items-end mb-14">
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 sm:py-24 border-t border-on-surface" id="compare">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-3 mb-10 sm:mb-14">
         <div>
           <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">How AzezDefender Compares</h2>
           <p class="text-sm md:text-base text-secondary">Hard kernel enforcement without multi-gigabyte VMs or legacy kernel drivers.</p>
@@ -213,7 +229,7 @@
       </div>
 
       <div class="bg-white border border-black hard-shadow overflow-x-auto">
-        <table class="w-full border-collapse text-xs md:text-sm">
+        <table class="w-full min-w-[640px] border-collapse text-xs md:text-sm">
           <thead>
             <tr class="bg-black text-white uppercase font-mono text-[11px] tracking-wider">
               <th class="p-4 text-left border-r border-zinc-800">Capability</th>
@@ -421,7 +437,9 @@
         let totalDl = 0;
         for (const rel of relRes.value) {
           for (const a of rel.assets || []) {
-            totalDl += a.download_count || 0;
+            if (a.name && (a.name.endsWith(".zip") || a.name.endsWith(".exe"))) {
+              totalDl += a.download_count || 0;
+            }
           }
         }
         document.getElementById("stat-downloads").textContent = fmt(totalDl);
