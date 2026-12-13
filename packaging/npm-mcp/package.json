@@ -1,0 +1,44 @@
+{
+  "name": "azez-defender-mcp",
+  "version": "0.1.3",
+  "description": "MCP stdio launcher for AzezDefender — native Windows AppContainer sandbox & 20-slot Git worktree AI worker swarm.",
+  "mcpName": "io.github.blueto100/azez-defender",
+  "license": "MIT OR Apache-2.0",
+  "author": "Omar Kamal (@blueto100)",
+  "homepage": "https://defender.azezify.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/blueto100/AzezDefender.git",
+    "directory": "packaging/npm-mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/blueto100/AzezDefender/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "sandbox",
+    "windows",
+    "appcontainer",
+    "ai-agents",
+    "git-worktree",
+    "security",
+    "azez-defender"
+  ],
+  "bin": {
+    "azez-defender-mcp": "./bin/azez-defender-mcp.js"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

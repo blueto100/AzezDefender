@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/Cold%20Start-%3C%2025ms-10B981?style=for-the-badge" alt="Cold Start"/>
   <img src="https://img.shields.io/badge/Kernel%20Drivers-Zero-10B981?style=for-the-badge" alt="Zero Drivers"/>
   <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-38BDF8?style=for-the-badge" alt="License"/>
+  <a href="https://glama.ai/mcp/servers/@blueto100/AzezDefender"><img src="https://glama.ai/mcp/servers/@blueto100/AzezDefender/badge" alt="AzezDefender MCP server on Glama"/></a>
 </p>
 
 ---

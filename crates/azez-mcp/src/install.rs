@@ -26,9 +26,27 @@ impl McpInstallTarget {
     }
 }
 
-/// Merges `"azez-defender"` into workspace MCP JSON config files without clobbering existing servers.
+/// Merges `"azez-defender"` into workspace and global MCP JSON config files without clobbering existing servers.
 pub fn install_mcp_configs(
     workspace_root: &Path,
+    azz_exe: &Path,
+    target: McpInstallTarget,
+) -> Result<Vec<PathBuf>> {
+    let home = dirs::home_dir();
+    let roaming = dirs::config_dir();
+    install_mcp_configs_with_roots(
+        workspace_root,
+        home.as_deref(),
+        roaming.as_deref(),
+        azz_exe,
+        target,
+    )
+}
+
+pub fn install_mcp_configs_with_roots(
+    workspace_root: &Path,
+    home_dir: Option<&Path>,
+    roaming_dir: Option<&Path>,
     azz_exe: &Path,
     target: McpInstallTarget,
 ) -> Result<Vec<PathBuf>> {
@@ -42,17 +60,20 @@ pub fn install_mcp_configs(
     let mut targets = Vec::new();
     match target {
         McpInstallTarget::All => {
+            if let Some(home) = home_dir {
+                targets.push(home.join(".gemini").join("config").join("mcp_config.json"));
+            }
             targets.push(workspace_root.join(".agents").join("mcp_config.json"));
             targets.push(workspace_root.join(".mcp.json"));
             targets.push(workspace_root.join(".cursor").join("mcp.json"));
             // Auto-detect global Windsurf & Claude Desktop installs if their config directories exist
-            if let Some(home) = dirs::home_dir() {
+            if let Some(home) = home_dir {
                 let ws_dir = home.join(".codeium").join("windsurf");
                 if ws_dir.exists() {
                     targets.push(ws_dir.join("mcp_config.json"));
                 }
             }
-            if let Some(roaming) = dirs::config_dir() {
+            if let Some(roaming) = roaming_dir {
                 let claude_dir = roaming.join("Claude");
                 if claude_dir.exists() {
                     targets.push(claude_dir.join("claude_desktop_config.json"));
@@ -60,11 +81,14 @@ pub fn install_mcp_configs(
             }
         }
         McpInstallTarget::Agy => {
+            if let Some(home) = home_dir {
+                targets.push(home.join(".gemini").join("config").join("mcp_config.json"));
+            }
             targets.push(workspace_root.join(".agents").join("mcp_config.json"));
         }
         McpInstallTarget::Claude => {
             targets.push(workspace_root.join(".mcp.json"));
-            if let Some(roaming) = dirs::config_dir() {
+            if let Some(roaming) = roaming_dir {
                 let claude_dir = roaming.join("Claude");
                 if claude_dir.exists() {
                     targets.push(claude_dir.join("claude_desktop_config.json"));
@@ -245,11 +269,28 @@ mod tests {
         )
         .unwrap();
 
+        let fake_home = tmp.join("home");
+        let global_agy_dir = fake_home.join(".gemini").join("config");
+        std::fs::create_dir_all(&global_agy_dir).unwrap();
+        let global_cfg = global_agy_dir.join("mcp_config.json");
+        std::fs::write(
+            &global_cfg,
+            r#"{"mcpServers":{"blender":{"command":"uvx","args":["mcp-for-blender"]}}}"#,
+        )
+        .unwrap();
+
         let fake_exe = tmp.join("azz.exe");
         std::fs::write(&fake_exe, b"stub").unwrap();
 
-        let written = install_mcp_configs(&tmp, &fake_exe, McpInstallTarget::Agy).unwrap();
-        assert_eq!(written.len(), 1);
+        let written = install_mcp_configs_with_roots(
+            &tmp,
+            Some(&fake_home),
+            None,
+            &fake_exe,
+            McpInstallTarget::Agy,
+        )
+        .unwrap();
+        assert_eq!(written.len(), 2);
         let parsed: Value =
             serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
         assert!(parsed
@@ -257,6 +298,17 @@ mod tests {
             .is_some());
         assert_eq!(
             parsed
+                .pointer("/mcpServers/azez-defender/args/0")
+                .and_then(Value::as_str),
+            Some("mcp")
+        );
+        let parsed_global: Value =
+            serde_json::from_str(&std::fs::read_to_string(&global_cfg).unwrap()).unwrap();
+        assert!(parsed_global
+            .pointer("/mcpServers/blender/command")
+            .is_some());
+        assert_eq!(
+            parsed_global
                 .pointer("/mcpServers/azez-defender/args/0")
                 .and_then(Value::as_str),
             Some("mcp")

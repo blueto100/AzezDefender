@@ -1,0 +1,21 @@
+# Smithery.ai configuration for AzezDefender MCP Server
+# https://smithery.ai/docs/config#smitheryyaml
+
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      azzPath:
+        type: string
+        default: azz
+        description: Optional path to azz.exe (defaults to azz on PATH).
+  commandFunction:
+    # A JS function that produces the CLI command based on the given config to start the MCP on stdio.
+    |-
+    (config) => ({
+      command: config.azzPath || 'azz',
+      args: ['mcp']
+    })
+  exampleConfig:
+    azzPath: azz

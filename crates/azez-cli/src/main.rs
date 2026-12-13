@@ -489,7 +489,14 @@ fn cmd_mcp(action: Option<McpAction>) -> Result<()> {
         McpAction::Serve => azez_mcp::run_stdio_server(),
         McpAction::Install { target } => {
             let parsed = azez_mcp::McpInstallTarget::parse(&target)?;
-            let exe = std::env::current_exe().context("Cannot resolve azz.exe path")?;
+            let installed_bin = std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .map(|p| p.join("AzezDefender").join("bin").join("azz.exe"))
+                .filter(|p| p.exists());
+            let exe = match installed_bin {
+                Some(p) => p,
+                None => std::env::current_exe().context("Cannot resolve azz.exe path")?,
+            };
             let cwd =
                 std::env::current_dir().context("Cannot resolve current workspace directory")?;
             let paths = azez_mcp::install_mcp_configs(&cwd, &exe, parsed)?;
@@ -501,7 +508,7 @@ fn cmd_mcp(action: Option<McpAction>) -> Result<()> {
             for p in paths {
                 println!("  - {}", p.display());
             }
-            println!("\nRun `/mcp` in Antigravity or reload your MCP host to activate all 10 AzezDefender tools.");
+            println!("\nRun `/mcp` in Antigravity or reload your MCP host to activate all 13 AzezDefender tools.");
             Ok(())
         }
         McpAction::Check => {
