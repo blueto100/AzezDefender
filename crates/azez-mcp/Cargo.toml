@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["mcp", "sandbox", "windows", "ai-agents", "appcontainer"]
+categories = ["command-line-utilities", "development-tools"]
 description = "Native zero-dependency Model Context Protocol (MCP) stdio server for AzezDefender AI fleets, sandboxes, and Git worktrees."
 
 [[bin]]
