@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: blueto100.AzezDefender
-PackageVersion: 0.1.2
+PackageVersion: 0.1.4
 PackageLocale: en-US
 Publisher: Omar Kamal (blueto100)
 PublisherUrl: https://github.com/blueto100
