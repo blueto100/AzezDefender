@@ -308,6 +308,47 @@
         </div>
       </div>
     </section>
+
+    <!-- Live Project Stats Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 border-t border-on-surface" id="stats">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
+        <div>
+          <h2 class="font-display font-bold text-xl md:text-2xl uppercase mb-1">Live Project Telemetry</h2>
+          <p class="text-xs md:text-sm text-secondary">Real-time GitHub, npm, and Official MCP Registry metrics (auto-refreshes every 60s).</p>
+        </div>
+        <div class="flex items-center gap-3 font-mono text-xs">
+          <span id="stats-updated" class="text-secondary">Loading...</span>
+          <button onclick="loadLiveStats()" class="px-3 py-1.5 bg-white border border-black font-bold uppercase hover:bg-black hover:text-white transition-colors cursor-pointer">Refresh</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <a href="https://github.com/blueto100/AzezDefender/stargazers" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">GitHub Stars</div>
+          <div id="stat-stars" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/releases" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Release Downloads</div>
+          <div id="stat-downloads" class="font-display font-bold text-2xl md:text-3xl text-primary">—</div>
+        </a>
+        <a href="https://www.npmjs.com/package/azez-defender-mcp" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">npm (30d)</div>
+          <div id="stat-npm" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/forks" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Forks / Issues</div>
+          <div id="stat-forks" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/releases/latest" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Latest Release</div>
+          <div id="stat-version" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://registry.modelcontextprotocol.io/" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">MCP Registry</div>
+          <div id="stat-mcp" class="font-display font-bold text-xl md:text-2xl text-emerald-600">—</div>
+        </a>
+      </div>
+    </section>
   </main>
 
   <!-- Footer -->
@@ -359,6 +400,50 @@
         setTimeout(() => (b.textContent = "Copy"), 1800);
       });
     }
+
+    async function loadLiveStats() {
+      const updatedEl = document.getElementById("stats-updated");
+      updatedEl.textContent = "Syncing...";
+      const fmt = (n) => (typeof n === "number" ? n.toLocaleString() : "—");
+
+      const [repoRes, relRes, npmRes, mcpRes] = await Promise.allSettled([
+        fetch("https://api.github.com/repos/blueto100/AzezDefender").then((r) => r.json()),
+        fetch("https://api.github.com/repos/blueto100/AzezDefender/releases?per_page=30").then((r) => r.json()),
+        fetch("https://api.npmjs.org/downloads/point/last-month/azez-defender-mcp").then((r) => r.json()),
+        fetch("https://registry.modelcontextprotocol.io/v0/servers?search=azez").then((r) => r.json())
+      ]);
+
+      if (repoRes.status === "fulfilled" && repoRes.value && typeof repoRes.value.stargazers_count === "number") {
+        document.getElementById("stat-stars").textContent = fmt(repoRes.value.stargazers_count);
+        document.getElementById("stat-forks").textContent = `${fmt(repoRes.value.forks_count)} / ${fmt(repoRes.value.open_issues_count)}`;
+      }
+      if (relRes.status === "fulfilled" && Array.isArray(relRes.value)) {
+        let totalDl = 0;
+        for (const rel of relRes.value) {
+          for (const a of rel.assets || []) {
+            totalDl += a.download_count || 0;
+          }
+        }
+        document.getElementById("stat-downloads").textContent = fmt(totalDl);
+        if (relRes.value[0] && relRes.value[0].tag_name) {
+          document.getElementById("stat-version").textContent = relRes.value[0].tag_name;
+        }
+      }
+      if (npmRes.status === "fulfilled" && npmRes.value && typeof npmRes.value.downloads === "number") {
+        document.getElementById("stat-npm").textContent = fmt(npmRes.value.downloads);
+      } else {
+        document.getElementById("stat-npm").textContent = "0";
+      }
+      if (mcpRes.status === "fulfilled" && mcpRes.value && Array.isArray(mcpRes.value.servers)) {
+        const hit = mcpRes.value.servers.find((s) => s.server && s.server.name === "io.github.blueto100/azez-defender");
+        document.getElementById("stat-mcp").textContent = hit ? "ACTIVE" : "INDEXING";
+      }
+
+      updatedEl.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    loadLiveStats();
+    setInterval(loadLiveStats, 60000);
   </script>
 </body>
 </html>

@@ -11,6 +11,10 @@
     {
       "pattern": "defender.azezify.com",
       "custom_domain": true
+    },
+    {
+      "pattern": "clone.azezify.com",
+      "custom_domain": true
     }
   ]
 }
