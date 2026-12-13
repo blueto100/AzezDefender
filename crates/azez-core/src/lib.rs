@@ -63,7 +63,7 @@ pub use integration::{
 pub use job::{query_process_image_name, JobTelemetry};
 pub use persona::{
     compute_auto_split, total_system_ram_mb, verify_egress_ip, CloneIsolationMode, DevicePersona,
-    EgressProbeResult, GeoRegion,
+    EgressProbeResult, GeoRegion, RegionalProxyPool,
 };
 pub use sandbox::{SandboxSession, SandboxTelemetry};
 pub use selftest::{run_probe_inside_sandbox, run_redteam_selftest, AttackCheck, SelfTestReport};

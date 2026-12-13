@@ -40,12 +40,17 @@ impl CloneIsolationMode {
 }
 
 /// World region preset aligning timezone (`TZ`), locale (`LANG` / `--lang`), and label.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
 pub enum GeoRegion {
     #[default]
     AutoRandom,
+    UsTexas,
     UsEast,
     UsWest,
+    UsChicago,
+    UsMiami,
     UkLondon,
     DeFrankfurt,
     NlAmsterdam,
@@ -57,8 +62,11 @@ pub enum GeoRegion {
 impl GeoRegion {
     pub const ALL: &'static [GeoRegion] = &[
         GeoRegion::AutoRandom,
+        GeoRegion::UsTexas,
         GeoRegion::UsEast,
         GeoRegion::UsWest,
+        GeoRegion::UsChicago,
+        GeoRegion::UsMiami,
         GeoRegion::UkLondon,
         GeoRegion::DeFrankfurt,
         GeoRegion::NlAmsterdam,
@@ -70,8 +78,11 @@ impl GeoRegion {
     pub fn label(self) -> &'static str {
         match self {
             Self::AutoRandom => "Auto (Unique per Instance)",
+            Self::UsTexas => "US — Texas (Dallas / Austin / Houston)",
             Self::UsEast => "US East (New York)",
             Self::UsWest => "US West (Los Angeles)",
+            Self::UsChicago => "US Central (Chicago)",
+            Self::UsMiami => "US South (Miami)",
             Self::UkLondon => "UK (London)",
             Self::DeFrankfurt => "Germany (Frankfurt)",
             Self::NlAmsterdam => "Netherlands (Amsterdam)",
@@ -81,11 +92,33 @@ impl GeoRegion {
         }
     }
 
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::AutoRandom => "auto",
+            Self::UsTexas => "us-tx",
+            Self::UsEast => "us-east",
+            Self::UsWest => "us-west",
+            Self::UsChicago => "us-central",
+            Self::UsMiami => "us-miami",
+            Self::UkLondon => "uk-london",
+            Self::DeFrankfurt => "de-frankfurt",
+            Self::NlAmsterdam => "nl-amsterdam",
+            Self::JpTokyo => "jp-tokyo",
+            Self::SgSingapore => "sg-singapore",
+            Self::CaToronto => "ca-toronto",
+        }
+    }
+
     pub fn from_name(s: &str) -> Option<Self> {
         match s.trim().to_lowercase().as_str() {
             "auto" | "random" => Some(Self::AutoRandom),
+            "tx" | "texas" | "us-tx" | "dallas" | "austin" | "houston" | "plano" => {
+                Some(Self::UsTexas)
+            }
             "us" | "us-east" | "ny" | "newyork" => Some(Self::UsEast),
             "us-west" | "la" => Some(Self::UsWest),
+            "us-central" | "chicago" | "il" => Some(Self::UsChicago),
+            "us-miami" | "miami" | "fl" | "florida" => Some(Self::UsMiami),
             "uk" | "london" | "gb" => Some(Self::UkLondon),
             "de" | "germany" | "frankfurt" => Some(Self::DeFrankfurt),
             "nl" | "amsterdam" | "netherlands" => Some(Self::NlAmsterdam),
@@ -98,7 +131,8 @@ impl GeoRegion {
 
     pub fn timezone(self) -> &'static str {
         match self {
-            Self::AutoRandom | Self::UsEast => "America/New_York",
+            Self::AutoRandom | Self::UsEast | Self::UsMiami => "America/New_York",
+            Self::UsTexas | Self::UsChicago => "America/Chicago",
             Self::UsWest => "America/Los_Angeles",
             Self::UkLondon => "Europe/London",
             Self::DeFrankfurt => "Europe/Berlin",
@@ -111,7 +145,12 @@ impl GeoRegion {
 
     pub fn locale(self) -> &'static str {
         match self {
-            Self::AutoRandom | Self::UsEast | Self::UsWest => "en-US",
+            Self::AutoRandom
+            | Self::UsTexas
+            | Self::UsEast
+            | Self::UsWest
+            | Self::UsChicago
+            | Self::UsMiami => "en-US",
             Self::UkLondon => "en-GB",
             Self::DeFrankfurt => "de-DE",
             Self::NlAmsterdam => "nl-NL",
@@ -126,8 +165,11 @@ impl GeoRegion {
             return self;
         }
         let concrete = [
+            Self::UsTexas,
             Self::UsEast,
             Self::UsWest,
+            Self::UsChicago,
+            Self::UsMiami,
             Self::UkLondon,
             Self::DeFrankfurt,
             Self::NlAmsterdam,
@@ -368,6 +410,129 @@ pub fn compute_auto_split(
     (per_cpu, per_ram, per_gpu)
 }
 
+/// Persistent per-region IP/proxy pool so multiple instances in the same general location
+/// (e.g., `US — Texas`) automatically receive distinct, non-colliding egress IPs.
+///
+/// Supports both:
+/// - **Multi-proxy lists** (1 SOCKS5/HTTP proxy URL per line): picks the next unused endpoint
+///   not currently held by another running instance.
+/// - **Sticky-session templates** containing `{session}` (e.g.,
+///   `http://user-country-us-state-tx-session-{session}:pass@gate.provider.com:7777`):
+///   automatically expands `{session}` into a unique deterministic session ID per instance.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RegionalProxyPool {
+    /// Map of `GeoRegion::key()` -> list of proxy URLs or `{session}` templates.
+    #[serde(default)]
+    pub pools: BTreeMap<String, Vec<String>>,
+    /// Round-robin cursor per region key.
+    #[serde(default)]
+    cursors: BTreeMap<String, usize>,
+}
+
+impl RegionalProxyPool {
+    fn storage_path() -> std::path::PathBuf {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("AzezDefender")
+            .join("proxy_pools.json")
+    }
+
+    pub fn load() -> Self {
+        std::fs::read_to_string(Self::storage_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::storage_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    /// Returns the multiline text representation of proxies configured for `region`.
+    pub fn pool_text(&self, region: GeoRegion) -> String {
+        self.pools
+            .get(region.key())
+            .map(|v| v.join("\n"))
+            .unwrap_or_default()
+    }
+
+    /// Parses newline-separated proxy entries for `region` (ignoring blank lines and `#` comments).
+    pub fn set_pool_text(&mut self, region: GeoRegion, text: &str) {
+        let entries: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(String::from)
+            .collect();
+        self.pools.insert(region.key().to_string(), entries);
+    }
+
+    pub fn count_for(&self, region: GeoRegion) -> usize {
+        self.pools.get(region.key()).map_or(0, Vec::len)
+    }
+
+    pub fn has_session_template(&self, region: GeoRegion) -> bool {
+        self.pools
+            .get(region.key())
+            .is_some_and(|v| v.iter().any(|u| u.contains("{session}")))
+    }
+
+    /// Assigns a unique proxy URL for `instance_name` within `region`, avoiding any proxy
+    /// already used by `active_proxies` whenever an unused entry is available.
+    pub fn assign_for_instance(
+        &mut self,
+        region: GeoRegion,
+        instance_name: &str,
+        active_proxies: &[String],
+    ) -> Option<String> {
+        let key = region.key().to_string();
+        let list = self.pools.get(&key)?;
+        if list.is_empty() {
+            return None;
+        }
+
+        // Compute deterministic short session token for `{session}` sticky-session gateways
+        let mut hasher = Sha256::new();
+        hasher.update(format!("{}:{}", key, instance_name.trim().to_lowercase()).as_bytes());
+        let h = hasher.finalize();
+        let session_id = format!("azez{:02x}{:02x}{:02x}{:02x}", h[0], h[1], h[2], h[3]);
+
+        // 1. Prefer an unused concrete endpoint or a `{session}` template
+        let start = *self.cursors.get(&key).unwrap_or(&0) % list.len();
+        for offset in 0..list.len() {
+            let idx = (start + offset) % list.len();
+            let raw = &list[idx];
+            let candidate = if raw.contains("{session}") {
+                raw.replace("{session}", &session_id)
+            } else {
+                raw.clone()
+            };
+            if !active_proxies
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&candidate))
+            {
+                self.cursors.insert(key, (idx + 1) % list.len());
+                return Some(candidate);
+            }
+        }
+
+        // 2. If all endpoints are already in use, round-robin cleanly
+        let raw = &list[start];
+        self.cursors.insert(key, (start + 1) % list.len());
+        Some(if raw.contains("{session}") {
+            raw.replace("{session}", &session_id)
+        } else {
+            raw.clone()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +587,50 @@ mod tests {
         assert_eq!(cpu4, 17);
         assert_eq!(ram4, 3072);
         assert_eq!(gpu4, 20);
+    }
+
+    #[test]
+    fn texas_region_and_same_region_multi_ip_pool_assigns_unique_ips() {
+        assert_eq!(GeoRegion::from_name("texas"), Some(GeoRegion::UsTexas));
+        assert_eq!(GeoRegion::from_name("dallas"), Some(GeoRegion::UsTexas));
+        assert_eq!(GeoRegion::UsTexas.timezone(), "America/Chicago");
+
+        // 1. Multi-proxy list avoids active collisions in the same region
+        let mut pool = RegionalProxyPool::default();
+        pool.set_pool_text(
+            GeoRegion::UsTexas,
+            "# Dallas & Austin endpoints\nsocks5://127.0.0.1:1081\nsocks5://127.0.0.1:1082\nsocks5://127.0.0.1:1083\n",
+        );
+        assert_eq!(pool.count_for(GeoRegion::UsTexas), 3);
+
+        let ip1 = pool
+            .assign_for_instance(GeoRegion::UsTexas, "acct1", &[])
+            .unwrap();
+        let ip2 = pool
+            .assign_for_instance(GeoRegion::UsTexas, "acct2", std::slice::from_ref(&ip1))
+            .unwrap();
+        let ip3 = pool
+            .assign_for_instance(GeoRegion::UsTexas, "acct3", &[ip1.clone(), ip2.clone()])
+            .unwrap();
+        assert_ne!(ip1, ip2);
+        assert_ne!(ip2, ip3);
+        assert_ne!(ip1, ip3);
+
+        // 2. Sticky-session `{session}` template produces distinct Texas sessions per instance
+        let mut tmpl_pool = RegionalProxyPool::default();
+        tmpl_pool.set_pool_text(
+            GeoRegion::UsTexas,
+            "http://user-state-tx-session-{session}:pass@gate.example.com:7777",
+        );
+        assert!(tmpl_pool.has_session_template(GeoRegion::UsTexas));
+        let s1 = tmpl_pool
+            .assign_for_instance(GeoRegion::UsTexas, "acct1", &[])
+            .unwrap();
+        let s2 = tmpl_pool
+            .assign_for_instance(GeoRegion::UsTexas, "acct2", std::slice::from_ref(&s1))
+            .unwrap();
+        assert_ne!(s1, s2);
+        assert!(!s1.contains("{session}"));
+        assert!(!s2.contains("{session}"));
     }
 }

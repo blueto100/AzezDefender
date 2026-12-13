@@ -23,8 +23,8 @@ use azez_core::{
     snapshot_named_instance, verify_egress_ip, wipe_named_instance, AuditEventKind, BorderColor,
     CloneInstanceConfig, CloneIsolationMode, CowDiff, DevicePersona, FleetInstanceSnapshot,
     FleetStateFile, GeoRegion, HostHardwareInfo, IndexedApp, NamedInstanceConfig,
-    NamedInstanceSummary, SandboxConfig, SandboxSession, SandboxTelemetry, SelfTestReport,
-    ShortcutSpec, TargetScope, ToolchainKind,
+    NamedInstanceSummary, RegionalProxyPool, SandboxConfig, SandboxSession, SandboxTelemetry,
+    SelfTestReport, ShortcutSpec, TargetScope, ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Vec2, ViewportCommand};
@@ -175,6 +175,9 @@ pub struct AzezApp {
     clone_isolation_mode: CloneIsolationMode,
     clone_region: GeoRegion,
     clone_proxy_url: String,
+    clone_same_region_unique_ip: bool,
+    regional_proxy_pool: RegionalProxyPool,
+    regional_pool_text: String,
     clone_persona_preview: DevicePersona,
     clone_gpu_budget_pct: u32,
     clone_shared_folder: String,
@@ -280,6 +283,8 @@ impl AzezApp {
         let default_host_ram =
             (total_pc_ram_mb / 3).clamp(2048, total_pc_ram_mb.saturating_sub(1024));
         let initial_persona = DevicePersona::generate_random(GeoRegion::AutoRandom, None, 50);
+        let regional_proxy_pool = RegionalProxyPool::load();
+        let regional_pool_text = regional_proxy_pool.pool_text(GeoRegion::UsTexas);
 
         Self {
             view: if cloner_only {
@@ -307,6 +312,9 @@ impl AzezApp {
             clone_isolation_mode: CloneIsolationMode::FullSandbox,
             clone_region: GeoRegion::AutoRandom,
             clone_proxy_url: String::new(),
+            clone_same_region_unique_ip: false,
+            regional_proxy_pool,
+            regional_pool_text,
             clone_persona_preview: initial_persona,
             clone_gpu_budget_pct: 50,
             clone_shared_folder: initial_target.display().to_string(),
@@ -501,7 +509,27 @@ impl AzezApp {
         } else {
             self.clone_region
         };
-        persona.proxy_url = {
+        persona.proxy_url = if self.clone_same_region_unique_ip {
+            let active_proxies: Vec<String> = self
+                .instances
+                .iter()
+                .filter_map(|i| i.persona.as_ref().and_then(|p| p.proxy_url.clone()))
+                .collect();
+            let assigned = self.regional_proxy_pool.assign_for_instance(
+                persona.region,
+                self.clone_instance_name.trim(),
+                &active_proxies,
+            );
+            self.regional_proxy_pool.save();
+            assigned.or_else(|| {
+                let t = self.clone_proxy_url.trim().to_string();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t)
+                }
+            })
+        } else {
             let t = self.clone_proxy_url.trim().to_string();
             if t.is_empty() {
                 None
@@ -1401,6 +1429,8 @@ impl AzezApp {
                                 .selectable_value(&mut self.clone_region, reg, reg.label())
                                 .changed()
                             {
+                                self.regional_pool_text =
+                                    self.regional_proxy_pool.pool_text(reg);
                                 self.clone_persona_preview = DevicePersona::generate_random(
                                     reg,
                                     None,
@@ -1409,13 +1439,91 @@ impl AzezApp {
                             }
                         }
                     });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.clone_proxy_url)
-                        .desired_width(210.0)
-                        .hint_text("Optional proxy address (for different IP)"),
+                if !self.clone_same_region_unique_ip {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.clone_proxy_url)
+                            .desired_width(210.0)
+                            .hint_text("Optional proxy address (for different IP)"),
+                    );
+                }
+                ui.checkbox(
+                    &mut self.clone_strict_egress,
+                    "Block direct IP if proxy drops",
                 );
-                ui.checkbox(&mut self.clone_strict_egress, "Block direct IP if proxy drops");
             });
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(
+                        &mut self.clone_same_region_unique_ip,
+                        "Different IP per instance in this region (e.g. multiple Texas IPs)",
+                    )
+                    .changed()
+                {
+                    if self.clone_same_region_unique_ip
+                        && self.clone_region == GeoRegion::AutoRandom
+                    {
+                        self.clone_region = GeoRegion::UsTexas;
+                        self.clone_persona_preview = DevicePersona::generate_random(
+                            GeoRegion::UsTexas,
+                            None,
+                            self.clone_gpu_budget_pct,
+                        );
+                    }
+                    self.regional_pool_text =
+                        self.regional_proxy_pool.pool_text(self.clone_region);
+                }
+                if self.clone_same_region_unique_ip {
+                    let cnt = self.regional_proxy_pool.count_for(self.clone_region);
+                    if self
+                        .regional_proxy_pool
+                        .has_session_template(self.clone_region)
+                    {
+                        status_pill(ui, "STICKY SESSION POOL", emerald(), emerald_tint());
+                    } else if cnt > 0 {
+                        status_pill(
+                            ui,
+                            &format!("{cnt} REGIONAL IPs READY"),
+                            emerald(),
+                            emerald_tint(),
+                        );
+                    } else {
+                        status_pill(ui, "ADD PROXIES BELOW", amber(), amber_tint());
+                    }
+                }
+            });
+            if self.clone_same_region_unique_ip {
+                ui.add_space(4.0);
+                egui::Frame::new()
+                    .fill(bg_canvas())
+                    .stroke(Stroke::new(1.0, border_hairline()))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} IP Pool — paste 1 proxy per line (auto-assigns an unused IP to each instance) or a {{session}} gateway URL:",
+                                self.clone_region.label()
+                            ))
+                            .size(11.0)
+                            .color(text_secondary()),
+                        );
+                        ui.add_space(4.0);
+                        let resp = ui.add(
+                            egui::TextEdit::multiline(&mut self.regional_pool_text)
+                                .desired_rows(3)
+                                .desired_width(ui.available_width())
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text(
+                                    "socks5://127.0.0.1:1081\nsocks5://127.0.0.1:1082\n# or sticky gateway: http://user-state-tx-session-{session}:pass@host:port",
+                                ),
+                        );
+                        if resp.changed() {
+                            self.regional_proxy_pool
+                                .set_pool_text(self.clone_region, &self.regional_pool_text);
+                            self.regional_proxy_pool.save();
+                        }
+                    });
+            }
 
             ui.add_space(6.0);
             egui::CollapsingHeader::new("Advanced Instance Settings")
