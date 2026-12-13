@@ -7,9 +7,11 @@ license.workspace = true
 repository.workspace = true
 description = "Native zero-dependency Model Context Protocol (MCP) stdio server for AzezDefender AI fleets, sandboxes, and Git worktrees."
 
+[[bin]]
+name = "azez-mcp"
+path = "src/bin/azez-mcp.rs"
+
 [dependencies]
-azez-core = { path = "../azez-core" }
-azez-firewall = { path = "../azez-firewall" }
 anyhow.workspace = true
 chrono.workspace = true
 dirs.workspace = true
@@ -17,3 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+azez-core = { path = "../azez-core" }
+azez-firewall = { path = "../azez-firewall" }

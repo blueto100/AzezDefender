@@ -3,15 +3,37 @@
 //! Guarantees ZERO `stdout` pollution: only serialized JSON-RPC 2.0 responses are written
 //! to `stdout`. All diagnostics go strictly to `%LOCALAPPDATA%\AzezDefender\logs\mcp.log`.
 
+#[cfg(windows)]
 use crate::fleet_state::FleetOrchestrator;
-use crate::tools::{all_tool_definitions, handle_tool_call};
+use crate::tools::all_tool_definitions;
+#[cfg(windows)]
+use crate::tools::handle_tool_call;
 use anyhow::Result;
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
+#[cfg(windows)]
 use std::time::Duration;
+
+#[cfg(not(windows))]
+pub struct FleetOrchestrator;
+
+#[cfg(not(windows))]
+impl Default for FleetOrchestrator {
+    fn default() -> Self {
+        Self
+    }
+}
+
+#[cfg(not(windows))]
+impl FleetOrchestrator {
+    pub fn new() -> Self {
+        Self
+    }
+}
 
 fn mcp_log_path() -> PathBuf {
     dirs::data_local_dir()
@@ -38,6 +60,9 @@ fn log_mcp(msg: &str) {
 /// Processes a single JSON-RPC 2.0 request object and returns `Some(response)` for requests
 /// (or `None` for notifications that expect no reply).
 pub fn dispatch_jsonrpc_message(orch: &mut FleetOrchestrator, req: &Value) -> Option<Value> {
+    #[cfg(not(windows))]
+    let _ = orch;
+
     let id = req.get("id").cloned();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -54,7 +79,9 @@ pub fn dispatch_jsonrpc_message(orch: &mut FleetOrchestrator, req: &Value) -> Op
                 "result": {
                     "protocolVersion": client_ver,
                     "capabilities": {
-                        "tools": { "listChanged": false }
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
+                        "prompts": { "listChanged": false }
                     },
                     "serverInfo": {
                         "name": "azez-defender",
@@ -76,6 +103,20 @@ pub fn dispatch_jsonrpc_message(orch: &mut FleetOrchestrator, req: &Value) -> Op
                 "tools": all_tool_definitions()
             }
         })),
+        "resources/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "result": {
+                "resources": []
+            }
+        })),
+        "prompts/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "result": {
+                "prompts": []
+            }
+        })),
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let tool_args = params
@@ -83,30 +124,52 @@ pub fn dispatch_jsonrpc_message(orch: &mut FleetOrchestrator, req: &Value) -> Op
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             log_mcp(&format!("tools/call name={tool_name}"));
-            match handle_tool_call(orch, tool_name, &tool_args) {
-                Ok(text) => Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": id.unwrap_or(Value::Null),
-                    "result": {
-                        "content": [
-                            { "type": "text", "text": text }
-                        ],
-                        "isError": false
-                    }
-                })),
-                Err(err) => {
-                    log_mcp(&format!("tools/call error name={tool_name}: {err:#}"));
-                    Some(json!({
+
+            #[cfg(windows)]
+            {
+                match handle_tool_call(orch, tool_name, &tool_args) {
+                    Ok(text) => Some(json!({
                         "jsonrpc": "2.0",
                         "id": id.unwrap_or(Value::Null),
                         "result": {
                             "content": [
-                                { "type": "text", "text": format!("Error: {err:#}") }
+                                { "type": "text", "text": text }
                             ],
-                            "isError": true
+                            "isError": false
                         }
-                    }))
+                    })),
+                    Err(err) => {
+                        log_mcp(&format!("tools/call error name={tool_name}: {err:#}"));
+                        Some(json!({
+                            "jsonrpc": "2.0",
+                            "id": id.unwrap_or(Value::Null),
+                            "result": {
+                                "content": [
+                                    { "type": "text", "text": format!("Error: {err:#}") }
+                                ],
+                                "isError": true
+                            }
+                        }))
+                    }
                 }
+            }
+
+            #[cfg(not(windows))]
+            {
+                let _ = tool_args;
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id.unwrap_or(Value::Null),
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "AzezDefender executes native Win32 NT Kernel AppContainer sandboxes and requires a Windows 10/11 host."
+                            }
+                        ],
+                        "isError": true
+                    }
+                }))
             }
         }
         other => id.map(|req_id| {
@@ -126,15 +189,22 @@ pub fn dispatch_jsonrpc_message(orch: &mut FleetOrchestrator, req: &Value) -> Op
 pub fn run_stdio_server() -> Result<()> {
     log_mcp("Starting AzezDefender MCP stdio server");
 
-    let orch = Arc::new(Mutex::new(FleetOrchestrator::new()));
-    let bg_orch = Arc::clone(&orch);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        if let Ok(mut guard) = bg_orch.lock() {
-            guard.poll_gui_commands();
-            guard.sync_external_sessions();
-        }
-    });
+    #[cfg(windows)]
+    let orch = {
+        let orch = Arc::new(Mutex::new(FleetOrchestrator::new()));
+        let bg_orch = Arc::clone(&orch);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if let Ok(mut guard) = bg_orch.lock() {
+                guard.poll_gui_commands();
+                guard.sync_external_sessions();
+            }
+        });
+        orch
+    };
+
+    #[cfg(not(windows))]
+    let mut orch = FleetOrchestrator::new();
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -167,6 +237,7 @@ pub fn run_stdio_server() -> Result<()> {
             }
         };
 
+        #[cfg(windows)]
         let response = if let Ok(mut guard) = orch.lock() {
             dispatch_jsonrpc_message(&mut guard, &parsed)
         } else {
@@ -176,6 +247,9 @@ pub fn run_stdio_server() -> Result<()> {
                 "error": { "code": -32603, "message": "Orchestrator lock poisoned" }
             }))
         };
+
+        #[cfg(not(windows))]
+        let response = dispatch_jsonrpc_message(&mut orch, &parsed);
 
         if let Some(resp) = response {
             writeln!(out, "{}", serde_json::to_string(&resp)?)?;
@@ -222,5 +296,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 13);
+
+        let res = dispatch_jsonrpc_message(
+            &mut orch,
+            &json!({"jsonrpc":"2.0","id":4,"method":"resources/list"}),
+        )
+        .unwrap();
+        assert_eq!(res["result"]["resources"].as_array().unwrap().len(), 0);
+
+        let prompts = dispatch_jsonrpc_message(
+            &mut orch,
+            &json!({"jsonrpc":"2.0","id":5,"method":"prompts/list"}),
+        )
+        .unwrap();
+        assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 0);
     }
 }

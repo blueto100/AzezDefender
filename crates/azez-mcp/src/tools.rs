@@ -1,11 +1,14 @@
-//! Strictly-typed MCP tool definitions (`tools/list`) and dispatch (`tools/call`) for all 10 tools.
+//! Strictly-typed MCP tool definitions (`tools/list`) and dispatch (`tools/call`) for all 13 tools.
 
+#[cfg(windows)]
 use crate::fleet_state::{parse_net_mode, FleetOrchestrator};
+#[cfg(windows)]
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+#[cfg(windows)]
 use std::path::PathBuf;
 
-/// Returns the complete MCP `tools/list` schema array for all 10 AzezDefender tools.
+/// Returns the complete MCP `tools/list` schema array for all 13 AzezDefender tools.
 pub fn all_tool_definitions() -> Value {
     json!([
         {
@@ -198,6 +201,7 @@ pub fn all_tool_definitions() -> Value {
     ])
 }
 
+#[cfg(windows)]
 fn str_array(args: &Value, key: &str) -> Vec<String> {
     args.get(key)
         .and_then(|v| v.as_array())
@@ -210,6 +214,7 @@ fn str_array(args: &Value, key: &str) -> Vec<String> {
 }
 
 /// Dispatches an MCP `tools/call` invocation and returns a formatted text/JSON payload string.
+#[cfg(windows)]
 pub fn handle_tool_call(orch: &mut FleetOrchestrator, name: &str, args: &Value) -> Result<String> {
     match name {
         "configure_fleet" => {
