@@ -329,8 +329,12 @@ impl FleetOrchestrator {
             (80, 2048, 50)
         };
 
-        // Persistent @account vault
-        let vault_dir = named_instance_dir(&account).join("vfs");
+        // Per-slot persistent vault nested under `@account` so concurrent slots sharing an account
+        // never collide on NTFS DACL propagation or Honeypot filesystem watchers.
+        let vault_dir = named_instance_dir(&account)
+            .join("slots")
+            .join(format!("slot-{slot}"))
+            .join("vfs");
         std::fs::create_dir_all(&vault_dir)?;
 
         let mut extra_env = BTreeMap::new();
@@ -355,6 +359,33 @@ impl FleetOrchestrator {
             rw_extra_dirs.push(git_dir);
         }
 
+        let cmd_lower = command.to_lowercase();
+        let preset_lower = worker_preset.unwrap_or("").to_lowercase();
+        let mut toolchains = Vec::new();
+        if cmd_lower.contains("python")
+            || cmd_lower.contains("pytest")
+            || preset_lower.starts_with("python")
+            || preset_lower.starts_with("pytest")
+        {
+            toolchains.push(ToolchainKind::Python);
+        }
+        if cmd_lower.contains("node")
+            || cmd_lower.contains("npm")
+            || cmd_lower.contains("npx")
+            || cmd_lower.contains("claude")
+            || cmd_lower.contains("codex")
+            || cmd_lower.contains("agy")
+            || matches!(preset_lower.as_str(), "claude" | "codex" | "agy")
+        {
+            toolchains.push(ToolchainKind::Node);
+        }
+        if cmd_lower.contains("cargo") || cmd_lower.contains("rustc") || preset_lower == "cargo" {
+            toolchains.push(ToolchainKind::Rust);
+        }
+        if cmd_lower == "git" || cmd_lower.ends_with("\\git.exe") {
+            toolchains.push(ToolchainKind::Git);
+        }
+
         let cfg = SandboxConfig {
             target: TargetScope::Directory(work_dir.clone()),
             command,
@@ -363,11 +394,7 @@ impl FleetOrchestrator {
             network_mode: net_mode,
             max_ram_mb: Some(ram_cap),
             cpu_rate_percent: Some(cpu_cap),
-            toolchains: vec![
-                ToolchainKind::Git,
-                ToolchainKind::Python,
-                ToolchainKind::Node,
-            ],
+            toolchains,
             honeypot_enabled: true,
             honeypot_auto_kill: false,
             extra_env,

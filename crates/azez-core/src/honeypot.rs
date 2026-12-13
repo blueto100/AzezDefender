@@ -54,7 +54,11 @@ impl HoneypotMonitor {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&full, content)?;
+            // Avoid rewriting existing decoys so concurrent slots sharing an `@account` vault
+            // do not trigger each other's filesystem watchers during startup.
+            if !full.exists() {
+                std::fs::write(&full, content)?;
+            }
             decoy_paths.push(full);
         }
 
