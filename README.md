@@ -18,6 +18,10 @@
   <a href="https://glama.ai/mcp/servers/blueto100/AzezDefender"><img src="https://glama.ai/mcp/servers/blueto100/AzezDefender/badges/score.svg" alt="blueto100/AzezDefender MCP server"/></a>
 </p>
 
+<p align="center">
+  <img src="assets/demo.gif" width="780" alt="AzezDefender live 12-attack Win32 kernel self-test and MCP swarm verification"/>
+</p>
+
 ---
 
 ## Install (Zero Admin / Works on Windows Home & Pro)
