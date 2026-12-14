@@ -330,34 +330,38 @@ $bytes = New-Object byte[] ($hex.Length / 2)
 for ($i = 0; $i -lt $bytes.Length; $i++) {{ $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }}
 $msg = [System.Text.Encoding]::UTF8.GetString($bytes)
 
-# Locate the composer element purely in the background (ZERO SetForegroundWindow, ZERO mouse move, ZERO clipboard)
-$editCond = New-Object System.Windows.Automation.PropertyCondition(
-  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-  [System.Windows.Automation.ControlType]::Edit
-)
-$edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
-$best = $null
-$bestTop = -99999.0
-for ($i = 0; $i -lt $edits.Count; $i++) {{
-  $e = $edits[$i]
-  $r = $e.Current.BoundingRectangle
-  if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
-    $best = $e
-    $bestTop = $r.Top
+# Locate the chat composer purely in the background (ZERO SetForegroundWindow, ZERO mouse move, ZERO clipboard)
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+function Get-ValidRect($node) {{
+  $cur = $node
+  for ($step = 0; $step -lt 4 -and $null -ne $cur; $step++) {{
+    $rr = $cur.Current.BoundingRectangle
+    if (-not $rr.IsEmpty -and $rr.Width -gt 40 -and $rr.Height -gt 14) {{ return $rr }}
+    $cur = $walker.GetParent($cur)
   }}
+  return [System.Windows.Rect]::Empty
 }}
-if ($null -eq $best) {{
-  $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-  for ($i = 0; $i -lt $all.Count; $i++) {{
-    $e = $all[$i]
-    $nm = $e.Current.Name
-    if ($nm -and ($nm -like "Message*" -or $nm -like "*Ask*" -or $nm -like "*Type a message*")) {{
-      $r = $e.Current.BoundingRectangle
-      if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
-        $best = $e
-        $bestTop = $r.Top
-      }}
-    }}
+
+$all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$best = $null
+$bestRect = [System.Windows.Rect]::Empty
+$bestScore = -999999.0
+for ($i = 0; $i -lt $all.Count; $i++) {{
+  $e = $all[$i]
+  $ct = $e.Current.ControlType.Id
+  $nm = $e.Current.Name
+  $isEdit = ($ct -eq [System.Windows.Automation.ControlType]::Edit.Id)
+  $isMsgName = ($nm -and ($nm -like "Message*" -or $nm -like "*Ask*" -or $nm -like "*Type a message*"))
+  if (-not $isEdit -and -not $isMsgName) {{ continue }}
+  $r = Get-ValidRect $e
+  if ($r.IsEmpty) {{ continue }}
+  $score = $r.Top
+  if ($isEdit) {{ $score += 10000.0 }}
+  if ($isMsgName) {{ $score += 20000.0 }}
+  if ($score -gt $bestScore) {{
+    $best = $e
+    $bestRect = $r
+    $bestScore = $score
   }}
 }}
 
@@ -377,33 +381,30 @@ if ($null -ne $best) {{
 }}
 
 # Tier 4: Pure background message-queue click + WM_CHAR + real scan-code WM_KEYDOWN(VK_RETURN)
-# Targets Chromium/Electron's Chrome_RenderWidgetHostHWND or native child HWND directly with ZERO focus steal!
 $target = $h
 $renderChild = [AzezBgInput]::FindWindowExW($h, [IntPtr]::Zero, "Chrome_RenderWidgetHostHWND", $null)
 if ($renderChild -ne [IntPtr]::Zero) {{
   $target = $renderChild
-}} elseif ($null -ne $best) {{
-  $r = $best.Current.BoundingRectangle
+}} elseif (-not $bestRect.IsEmpty) {{
   $pt = New-Object AzezBgInput+POINT
-  $pt.X = [int]($r.Left + ($r.Width / 2.0))
-  $pt.Y = [int]($r.Top + ($r.Height / 2.0))
+  $pt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
+  $pt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
   [AzezBgInput]::ScreenToClient($h, [ref]$pt) | Out-Null
   $child = [AzezBgInput]::ChildWindowFromPointEx($h, $pt, 3)
   if ($child -ne [IntPtr]::Zero) {{ $target = $child }}
 }}
 
+$clickInfo = "none"
 if (-not $usedValuePattern) {{
-  # Activate target window message queue silently without bringing it to foreground
   [AzezBgInput]::PostMessageW($h, 0x0006, [IntPtr]1, [IntPtr]::Zero) | Out-Null
   [AzezBgInput]::PostMessageW($target, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 
-  # Post silent client-area click at the exact composer center (never moves real cursor!)
-  if ($null -ne $best) {{
-    $r = $best.Current.BoundingRectangle
+  if (-not $bestRect.IsEmpty) {{
     $cpt = New-Object AzezBgInput+POINT
-    $cpt.X = [int]($r.Left + ($r.Width / 2.0))
-    $cpt.Y = [int]($r.Top + ($r.Height / 2.0))
+    $cpt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
+    $cpt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
     [AzezBgInput]::ScreenToClient($target, [ref]$cpt) | Out-Null
+    $clickInfo = "$($cpt.X),$($cpt.Y)"
     $lpClick = [IntPtr]((([int]$cpt.Y -band 0xFFFF) -shl 16) -bor ([int]$cpt.X -band 0xFFFF))
     [AzezBgInput]::PostMessageW($target, 0x0201, [IntPtr]1, $lpClick) | Out-Null
     Start-Sleep -Milliseconds 30
@@ -420,8 +421,7 @@ if (-not $usedValuePattern) {{
 
 $invokedSend = $false
 if ({submit_ps}) {{
-  Start-Sleep -Milliseconds 100
-  # Try UIA InvokePattern on Send button first (100% silent)
+  Start-Sleep -Milliseconds 120
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
@@ -440,7 +440,6 @@ if ({submit_ps}) {{
     }}
   }}
   if (-not $invokedSend) {{
-    # Real scan-code VK_RETURN (0x1C) so Chromium/Electron accepts background Enter
     $lpDown = [IntPtr]((0x1C -shl 16) -bor 1)
     $lpUp   = [IntPtr](-1071906815)
     [AzezBgInput]::PostMessageW($target, 0x0100, [IntPtr]0x0D, $lpDown) | Out-Null
@@ -448,7 +447,7 @@ if ({submit_ps}) {{
     [AzezBgInput]::PostMessageW($target, 0x0101, [IntPtr]0x0D, $lpUp) | Out-Null
   }}
 }}
-Write-Output "OK mode=$mode target_hwnd=$target matched=$matchedName sent_btn=$invokedSend"
+Write-Output "OK mode=$mode target_hwnd=$target matched=$matchedName click=$clickInfo sent_btn=$invokedSend"
 "#
     );
 
