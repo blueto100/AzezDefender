@@ -165,7 +165,7 @@ fn read_hwnd_text(hwnd: HWND) -> String {
 /// like Freebuff even when `--remote-debugging-port` is disabled by Electron fuses).
 fn read_hwnd_uia_text(raw_hwnd: isize) -> Option<String> {
     let script = format!(
-        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; \
+        "Add-Type -AssemblyName WindowsBase,UIAutomationClient,UIAutomationTypes; \
          $el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]({raw_hwnd})); \
          if ($null -eq $el) {{ exit 0 }}; \
          $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); \
@@ -307,7 +307,7 @@ fn send_hwnd_uia_prompt(raw_hwnd: isize, message: &str, submit: bool) -> Result<
     let submit_ps = if submit { "$true" } else { "$false" };
     let script = format!(
         r#"
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName WindowsBase,UIAutomationClient,UIAutomationTypes
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -335,16 +335,18 @@ $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
 function Get-ValidRect($node) {{
   $cur = $node
   for ($step = 0; $step -lt 4 -and $null -ne $cur; $step++) {{
-    $rr = $cur.Current.BoundingRectangle
-    if (-not $rr.IsEmpty -and $rr.Width -gt 40 -and $rr.Height -gt 14) {{ return $rr }}
-    $cur = $walker.GetParent($cur)
+    try {{
+      $rr = $cur.Current.BoundingRectangle
+      if ($null -ne $rr -and -not $rr.IsEmpty -and $rr.Width -gt 20 -and $rr.Height -gt 10) {{ return $rr }}
+    }} catch {{}}
+    try {{ $cur = $walker.GetParent($cur) }} catch {{ break }}
   }}
-  return [System.Windows.Rect]::Empty
+  return $null
 }}
 
 $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
 $best = $null
-$bestRect = [System.Windows.Rect]::Empty
+$bestRect = $null
 $bestScore = -999999.0
 for ($i = 0; $i -lt $all.Count; $i++) {{
   $e = $all[$i]
@@ -354,8 +356,7 @@ for ($i = 0; $i -lt $all.Count; $i++) {{
   $isMsgName = ($nm -and ($nm -like "Message*" -or $nm -like "*Ask*" -or $nm -like "*Type a message*"))
   if (-not $isEdit -and -not $isMsgName) {{ continue }}
   $r = Get-ValidRect $e
-  if ($r.IsEmpty) {{ continue }}
-  $score = $r.Top
+  $score = if ($null -ne $r) {{ [double]$r.Top }} else {{ [double]$i }}
   if ($isEdit) {{ $score += 10000.0 }}
   if ($isMsgName) {{ $score += 20000.0 }}
   if ($score -gt $bestScore) {{
@@ -385,7 +386,7 @@ $target = $h
 $renderChild = [AzezBgInput]::FindWindowExW($h, [IntPtr]::Zero, "Chrome_RenderWidgetHostHWND", $null)
 if ($renderChild -ne [IntPtr]::Zero) {{
   $target = $renderChild
-}} elseif (-not $bestRect.IsEmpty) {{
+}} elseif ($null -ne $bestRect) {{
   $pt = New-Object AzezBgInput+POINT
   $pt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
   $pt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
@@ -399,7 +400,7 @@ if (-not $usedValuePattern) {{
   [AzezBgInput]::PostMessageW($h, 0x0006, [IntPtr]1, [IntPtr]::Zero) | Out-Null
   [AzezBgInput]::PostMessageW($target, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 
-  if (-not $bestRect.IsEmpty) {{
+  if ($null -ne $bestRect) {{
     $cpt = New-Object AzezBgInput+POINT
     $cpt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
     $cpt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
