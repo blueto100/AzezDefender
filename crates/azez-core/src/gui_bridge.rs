@@ -314,33 +314,44 @@ using System.Runtime.InteropServices;
 public class AzezWinFocus {{
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
 }}
 "@
 $h = [IntPtr]({raw_hwnd})
 [AzezWinFocus]::ShowWindow($h, 9) | Out-Null
 [AzezWinFocus]::SetForegroundWindow($h) | Out-Null
-Start-Sleep -Milliseconds 180
+Start-Sleep -Milliseconds 200
 
 $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+$clicked = $false
 if ($null -ne $el) {{
-  $cond = New-Object System.Windows.Automation.OrCondition(
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document))
+  $editCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Edit
   )
-  $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
   $best = $null
   $bestTop = -99999.0
   for ($i = 0; $i -lt $edits.Count; $i++) {{
     $e = $edits[$i]
     $r = $e.Current.BoundingRectangle
-    if ($r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
+    if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
       $best = $e
       $bestTop = $r.Top
     }}
   }}
   if ($null -ne $best) {{
+    $r = $best.Current.BoundingRectangle
+    $cx = [int]($r.Left + ($r.Width / 2.0))
+    $cy = [int]($r.Top + ($r.Height / 2.0))
+    [AzezWinFocus]::SetCursorPos($cx, $cy) | Out-Null
+    Start-Sleep -Milliseconds 40
+    [AzezWinFocus]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [AzezWinFocus]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    $clicked = $true
     try {{ $best.SetFocus() }} catch {{}}
-    Start-Sleep -Milliseconds 100
+    Start-Sleep -Milliseconds 120
   }}
 }}
 
@@ -350,12 +361,14 @@ for ($i = 0; $i -lt $bytes.Length; $i++) {{ $bytes[$i] = [Convert]::ToByte($hex.
 $msg = [System.Text.Encoding]::UTF8.GetString($bytes)
 [System.Windows.Forms.Clipboard]::SetText($msg)
 Start-Sleep -Milliseconds 60
+[System.Windows.Forms.SendKeys]::SendWait("^a")
+Start-Sleep -Milliseconds 40
 [System.Windows.Forms.SendKeys]::SendWait("^v")
 if ({submit_ps}) {{
-  Start-Sleep -Milliseconds 80
+  Start-Sleep -Milliseconds 120
   [System.Windows.Forms.SendKeys]::SendWait("{{ENTER}}")
 }}
-Write-Output "OK"
+Write-Output "OK clicked=$clicked"
 "#
     );
 
