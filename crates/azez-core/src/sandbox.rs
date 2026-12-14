@@ -338,28 +338,21 @@ impl SandboxSession {
 
         // Audit #2: Automatically inject `--user-data-dir` for known Chromium/Electron/singleton
         // apps so they cannot hand off IPC to an existing host browser/Electron PID.
-        // Also assign an ephemeral localhost `--remote-debugging-port` so the host MCP bridge
-        // can inspect DOM text & deliver prompts in the background without stealing focus.
+        // Note: Do NOT auto-inject `--remote-debugging-port` because hardened Electron apps
+        // (e.g. Freebuff.exe with EnableNodeCliInspectArguments=false) exit with code 1 if passed.
         let mut effective_args = config.args.clone();
-        let mut cdp_port: Option<u16> = None;
-        if is_chromium_or_electron_app(Path::new(&config.command)) {
-            if !effective_args
+        let cdp_port: Option<u16> = effective_args.iter().find_map(|a| {
+            a.strip_prefix("--remote-debugging-port=")
+                .and_then(|p| p.parse::<u16>().ok())
+        });
+        if is_chromium_or_electron_app(Path::new(&config.command))
+            && !effective_args
                 .iter()
                 .any(|a| a.starts_with("--user-data-dir"))
-            {
-                let ud = vfs.root.join("UserData");
-                let _ = std::fs::create_dir_all(&ud);
-                effective_args.push(format!("--user-data-dir={}", ud.display()));
-            }
-            if !effective_args
-                .iter()
-                .any(|a| a.starts_with("--remote-debugging-port"))
-            {
-                if let Some(port) = crate::gui_bridge::pick_free_localhost_port() {
-                    effective_args.push(format!("--remote-debugging-port={port}"));
-                    cdp_port = Some(port);
-                }
-            }
+        {
+            let ud = vfs.root.join("UserData");
+            let _ = std::fs::create_dir_all(&ud);
+            effective_args.push(format!("--user-data-dir={}", ud.display()));
         }
 
         let (stdin_writer_opt, child_stdio_pipes) =

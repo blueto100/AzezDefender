@@ -161,6 +161,36 @@ fn read_hwnd_text(hwnd: HWND) -> String {
     }
 }
 
+/// Walks the Windows UI Automation tree of `raw_hwnd` (works on Electron/Chromium apps
+/// like Freebuff even when `--remote-debugging-port` is disabled by Electron fuses).
+fn read_hwnd_uia_text(raw_hwnd: isize) -> Option<String> {
+    let script = format!(
+        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; \
+         $el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]({raw_hwnd})); \
+         if ($null -eq $el) {{ exit 0 }}; \
+         $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); \
+         $out = New-Object System.Collections.Generic.List[string]; \
+         for ($i = 0; $i -lt $all.Count -and $out.Count -lt 250; $i++) {{ \
+           $n = $all[$i].Current.Name; \
+           if (-not [string]::IsNullOrWhiteSpace($n)) {{ $out.Add($n.Trim()) }} \
+         }}; \
+         $out -join \"`n\""
+    );
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
 /// Reads visible UI text from an open sandboxed GUI instance.
 /// Prefers background CDP DOM inspection for Electron/Chromium apps (`Freebuff.exe`, etc.),
 /// falling back to Win32 `EnumChildWindows` + `GetWindowTextW`.
@@ -174,6 +204,19 @@ pub fn read_gui_instance_text(hwnd: Option<isize>, cdp_port: Option<u16>) -> Res
     if let Some(raw_hwnd) = hwnd {
         let h = HWND(raw_hwnd as *mut core::ffi::c_void);
         let title = read_hwnd_text(h);
+        // First try Windows UI Automation (works natively on hardened Electron apps like Freebuff.exe
+        // even when `--remote-debugging-port` is disabled by Electron fuses).
+        if let Some(uia_text) = read_hwnd_uia_text(raw_hwnd) {
+            if !uia_text.trim().is_empty() {
+                return Ok(GuiSnapshot {
+                    transport: "win32_uia".to_string(),
+                    window_title: title,
+                    url: None,
+                    visible_text: uia_text,
+                });
+            }
+        }
+
         let mut texts: Vec<String> = Vec::new();
         unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: `lparam` points to our `Vec<String>` during synchronous `EnumChildWindows`.
