@@ -51,9 +51,10 @@ pub use error::{AzezError, Result};
 pub use fleet::{
     active_sessions_dir, detect_host_hardware, fleet_state_path, list_active_sessions,
     load_fleet_state, query_dxgi_gpu_vram, remove_active_session, save_fleet_state,
-    send_session_command, send_session_inbox, take_session_command, take_session_inbox,
-    write_active_session, ActiveExternalSession, FleetInstanceSnapshot, FleetResourceManager,
-    FleetStateFile, HostHardwareInfo,
+    send_session_command, send_session_inbox, take_gui_request, take_session_command,
+    take_session_inbox, wait_gui_response, write_active_session, write_gui_request,
+    write_gui_response, ActiveExternalSession, FleetInstanceSnapshot, FleetResourceManager,
+    FleetStateFile, GuiRelayRequest, GuiRelayResponse, HostHardwareInfo,
 };
 pub use groups::{
     delete_group, groups_file_path, load_groups, save_groups, upsert_group, InstanceGroup,

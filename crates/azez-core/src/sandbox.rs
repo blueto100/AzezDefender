@@ -487,6 +487,51 @@ impl SandboxSession {
             Some((h, t)) => (Some(h), Some(t)),
             None => (None, None),
         };
+
+        // Handle any interactive-desktop GUI relay request from headless `azz mcp`
+        if let Some(req) = crate::fleet::take_gui_request(&self.session_id) {
+            let sid = self.session_id.clone();
+            let cdp = self.cdp_port;
+            std::thread::spawn(move || {
+                let resp = match req.action.as_str() {
+                    "inspect" => match crate::gui_bridge::read_gui_instance_text(hwnd, cdp) {
+                        Ok(snap) => crate::fleet::GuiRelayResponse {
+                            ok: true,
+                            detail: "ok".to_string(),
+                            snapshot: Some(snap),
+                        },
+                        Err(e) => crate::fleet::GuiRelayResponse {
+                            ok: false,
+                            detail: e.to_string(),
+                            snapshot: None,
+                        },
+                    },
+                    "talk" => {
+                        let msg = req.message.as_deref().unwrap_or("");
+                        match crate::gui_bridge::send_text_to_gui_instance(
+                            hwnd, cdp, msg, req.submit,
+                        ) {
+                            Ok(detail) => crate::fleet::GuiRelayResponse {
+                                ok: true,
+                                detail,
+                                snapshot: None,
+                            },
+                            Err(e) => crate::fleet::GuiRelayResponse {
+                                ok: false,
+                                detail: e.to_string(),
+                                snapshot: None,
+                            },
+                        }
+                    }
+                    other => crate::fleet::GuiRelayResponse {
+                        ok: false,
+                        detail: format!("Unknown GUI relay action '{other}'"),
+                        snapshot: None,
+                    },
+                };
+                let _ = crate::fleet::write_gui_response(&sid, &resp);
+            });
+        }
         let label = label_override
             .map(String::from)
             .or_else(|| self.config.profile_name.clone())

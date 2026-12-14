@@ -17,9 +17,9 @@ use azez_core::{
     ensure_named_instance, inspect_named_instance, list_active_sessions, list_named_instances,
     load_groups, named_instance_dir, normalize_instance_name, read_gui_instance_text,
     remove_active_session, send_session_command, send_session_inbox, send_text_to_gui_instance,
-    take_session_command, wipe_named_instance, write_active_session, ActiveExternalSession,
-    BorderColor, FleetResourceManager, NamedInstanceConfig, SandboxConfig, SandboxSession,
-    TargetScope, ToolchainKind,
+    take_session_command, wait_gui_response, wipe_named_instance, write_active_session,
+    write_gui_request, ActiveExternalSession, BorderColor, FleetResourceManager, GuiRelayRequest,
+    NamedInstanceConfig, SandboxConfig, SandboxSession, TargetScope, ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use serde::{Deserialize, Serialize};
@@ -986,12 +986,36 @@ impl FleetOrchestrator {
         if let Some(ext) = self.find_external_session(target) {
             report.insert("live_session".to_string(), serde_json::to_value(&ext)?);
             if include_ui_text && (ext.cdp_port.is_some() || ext.hwnd.is_some()) {
-                match read_gui_instance_text(ext.hwnd, ext.cdp_port) {
-                    Ok(snap) => {
-                        report.insert("gui_snapshot".to_string(), serde_json::to_value(snap)?);
+                // Prefer interactive-desktop relay via `azez-ui.exe` so UIA works even from headless MCP hosts.
+                let relayed = if ext.source == "gui" && ext.cdp_port.is_none() {
+                    let req = GuiRelayRequest {
+                        action: "inspect".to_string(),
+                        message: None,
+                        submit: false,
+                    };
+                    if write_gui_request(&ext.session_id, &req).is_ok() {
+                        wait_gui_response(&ext.session_id, 7000)
+                    } else {
+                        None
                     }
-                    Err(e) => {
-                        report.insert("gui_snapshot_error".to_string(), json!(e.to_string()));
+                } else {
+                    None
+                };
+
+                if let Some(resp) = relayed {
+                    if let Some(snap) = resp.snapshot {
+                        report.insert("gui_snapshot".to_string(), serde_json::to_value(snap)?);
+                    } else if !resp.ok {
+                        report.insert("gui_snapshot_error".to_string(), json!(resp.detail));
+                    }
+                } else {
+                    match read_gui_instance_text(ext.hwnd, ext.cdp_port) {
+                        Ok(snap) => {
+                            report.insert("gui_snapshot".to_string(), serde_json::to_value(snap)?);
+                        }
+                        Err(e) => {
+                            report.insert("gui_snapshot_error".to_string(), json!(e.to_string()));
+                        }
                     }
                 }
             }
@@ -1056,6 +1080,28 @@ impl FleetOrchestrator {
 
         if let Some(ext) = self.find_external_session(target) {
             if ext.cdp_port.is_some() || ext.hwnd.is_some() {
+                // Relay through `azez-ui.exe` on the interactive desktop when CDP isn't active.
+                if ext.source == "gui" && ext.cdp_port.is_none() {
+                    let req = GuiRelayRequest {
+                        action: "talk".to_string(),
+                        message: Some(message.to_string()),
+                        submit,
+                    };
+                    if write_gui_request(&ext.session_id, &req).is_ok() {
+                        if let Some(resp) = wait_gui_response(&ext.session_id, 7000) {
+                            if resp.ok {
+                                return Ok(json!({
+                                    "delivered": true,
+                                    "target": target,
+                                    "session_id": ext.session_id,
+                                    "label": ext.label,
+                                    "detail": resp.detail
+                                }));
+                            }
+                            bail!("{}", resp.detail);
+                        }
+                    }
+                }
                 let detail = send_text_to_gui_instance(ext.hwnd, ext.cdp_port, message, submit)?;
                 return Ok(json!({
                     "delivered": true,

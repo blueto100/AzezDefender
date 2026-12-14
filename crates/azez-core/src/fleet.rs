@@ -303,6 +303,87 @@ pub fn remove_active_session(session_id: &str) {
     let _ = std::fs::remove_file(dir.join(format!("{safe_id}.json")));
     let _ = std::fs::remove_file(dir.join(format!("{safe_id}.cmd")));
     let _ = std::fs::remove_file(dir.join(format!("{safe_id}.inbox")));
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.gui_req.json")));
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.gui_resp.json")));
+}
+
+/// Interactive desktop relay request written by headless `azz mcp` and executed by `azez-ui.exe`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuiRelayRequest {
+    pub action: String, // "inspect" | "talk"
+    pub message: Option<String>,
+    pub submit: bool,
+}
+
+/// Interactive desktop relay response written back by `azez-ui.exe` for `azz mcp`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuiRelayResponse {
+    pub ok: bool,
+    pub detail: String,
+    pub snapshot: Option<crate::gui_bridge::GuiSnapshot>,
+}
+
+fn sanitize_session_file_id(session_id: &str) -> String {
+    session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+pub fn write_gui_request(session_id: &str, req: &GuiRelayRequest) -> Result<()> {
+    let dir = active_sessions_dir();
+    std::fs::create_dir_all(&dir)?;
+    let safe_id = sanitize_session_file_id(session_id);
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.gui_resp.json")));
+    let json = serde_json::to_string_pretty(req)
+        .map_err(|e| crate::error::AzezError::Config(e.to_string()))?;
+    std::fs::write(dir.join(format!("{safe_id}.gui_req.json")), json)?;
+    Ok(())
+}
+
+pub fn take_gui_request(session_id: &str) -> Option<GuiRelayRequest> {
+    let dir = active_sessions_dir();
+    let safe_id = sanitize_session_file_id(session_id);
+    let p = dir.join(format!("{safe_id}.gui_req.json"));
+    let raw = std::fs::read_to_string(&p).ok()?;
+    let _ = std::fs::remove_file(&p);
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn write_gui_response(session_id: &str, resp: &GuiRelayResponse) -> Result<()> {
+    let dir = active_sessions_dir();
+    std::fs::create_dir_all(&dir)?;
+    let safe_id = sanitize_session_file_id(session_id);
+    let dest = dir.join(format!("{safe_id}.gui_resp.json"));
+    let tmp = dir.join(format!("{safe_id}.gui_resp.json.tmp"));
+    let json = serde_json::to_string_pretty(resp)
+        .map_err(|e| crate::error::AzezError::Config(e.to_string()))?;
+    std::fs::write(&tmp, json)?;
+    let _ = std::fs::rename(&tmp, &dest);
+    Ok(())
+}
+
+pub fn wait_gui_response(session_id: &str, timeout_ms: u64) -> Option<GuiRelayResponse> {
+    let dir = active_sessions_dir();
+    let safe_id = sanitize_session_file_id(session_id);
+    let p = dir.join(format!("{safe_id}.gui_resp.json"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    while std::time::Instant::now() < deadline {
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            if let Ok(resp) = serde_json::from_str::<GuiRelayResponse>(&raw) {
+                let _ = std::fs::remove_file(&p);
+                return Some(resp);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    None
 }
 
 /// Appends a prompt/message line to an external session's stdin inbox queue.

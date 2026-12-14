@@ -265,6 +265,12 @@ pub fn send_text_to_gui_instance(
     }
 
     if let Some(raw_hwnd) = hwnd {
+        // On the interactive desktop, use UI Automation + clipboard paste + Enter so
+        // hardened Electron apps (like Freebuff.exe) receive the prompt reliably in their composer.
+        if let Ok(detail) = send_hwnd_uia_prompt(raw_hwnd, message, submit) {
+            return Ok(detail);
+        }
+
         let h = HWND(raw_hwnd as *mut core::ffi::c_void);
         // SAFETY: `PostMessageW` posts input messages asynchronously to the target window handle.
         unsafe {
@@ -287,6 +293,87 @@ pub fn send_text_to_gui_instance(
     Err(AzezError::Config(
         "No active GUI window (HWND) or Electron CDP port found for this instance.".to_string(),
     ))
+}
+
+fn send_hwnd_uia_prompt(raw_hwnd: isize, message: &str, submit: bool) -> Result<String> {
+    let b64_msg = {
+        // Encode UTF-8 message as hex so PowerShell never trips on quotes or special characters.
+        message
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let submit_ps = if submit { "$true" } else { "$false" };
+    let script = format!(
+        r#"
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class AzezWinFocus {{
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}}
+"@
+$h = [IntPtr]({raw_hwnd})
+[AzezWinFocus]::ShowWindow($h, 9) | Out-Null
+[AzezWinFocus]::SetForegroundWindow($h) | Out-Null
+Start-Sleep -Milliseconds 180
+
+$el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+if ($null -ne $el) {{
+  $cond = New-Object System.Windows.Automation.OrCondition(
+    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)),
+    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document))
+  )
+  $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $best = $null
+  $bestTop = -99999.0
+  for ($i = 0; $i -lt $edits.Count; $i++) {{
+    $e = $edits[$i]
+    $r = $e.Current.BoundingRectangle
+    if ($r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
+      $best = $e
+      $bestTop = $r.Top
+    }}
+  }}
+  if ($null -ne $best) {{
+    try {{ $best.SetFocus() }} catch {{}}
+    Start-Sleep -Milliseconds 100
+  }}
+}}
+
+$hex = "{b64_msg}"
+$bytes = New-Object byte[] ($hex.Length / 2)
+for ($i = 0; $i -lt $bytes.Length; $i++) {{ $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }}
+$msg = [System.Text.Encoding]::UTF8.GetString($bytes)
+[System.Windows.Forms.Clipboard]::SetText($msg)
+Start-Sleep -Milliseconds 60
+[System.Windows.Forms.SendKeys]::SendWait("^v")
+if ({submit_ps}) {{
+  Start-Sleep -Milliseconds 80
+  [System.Windows.Forms.SendKeys]::SendWait("{{ENTER}}")
+}}
+Write-Output "OK"
+"#
+    );
+
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-NonInteractive", "-Command", &script])
+        .output()?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("OK") {
+        Ok(format!(
+            "Delivered {} chars via Interactive UIA + Paste to HWND 0x{:X} (submit={submit}).",
+            message.len(),
+            raw_hwnd
+        ))
+    } else {
+        Err(AzezError::Config(format!(
+            "UIA prompt delivery failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
 }
 
 // ---------------------------------------------------------------------------
