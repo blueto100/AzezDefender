@@ -16,15 +16,18 @@ use crate::theme::{
 };
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
-    cleanup_stale_acls, compute_auto_split, create_windows_shortcut, desktop_dir,
-    detect_host_hardware, ensure_named_instance, install_context_menu, is_context_menu_installed,
-    launch_cloned_instance, list_active_sessions, list_named_instances, normalize_instance_name,
+    cleanup_stale_acls, compute_auto_split, create_windows_shortcut, delete_group, desktop_dir,
+    detect_host_hardware, ensure_named_instance, find_window_for_pids, get_window_rect,
+    install_context_menu, is_context_menu_installed, launch_cloned_instance, list_active_sessions,
+    list_named_instances, load_groups, load_instance_window_rect, normalize_instance_name,
     pending_journal_count, remove_context_menu, run_redteam_selftest, save_fleet_state,
-    scan_installed_apps, send_session_command, snapshot_named_instance, verify_egress_ip,
-    wipe_named_instance, AuditEventKind, BorderColor, CloneInstanceConfig, CloneIsolationMode,
-    CowDiff, DevicePersona, FleetInstanceSnapshot, FleetStateFile, GeoRegion, HostHardwareInfo,
-    IndexedApp, NamedInstanceConfig, NamedInstanceSummary, RegionalProxyPool, SandboxConfig,
-    SandboxSession, SandboxTelemetry, SelfTestReport, ShortcutSpec, TargetScope, ToolchainKind,
+    save_instance_window_rect, scan_installed_apps, send_session_command, set_window_rect,
+    snapshot_named_instance, upsert_group, verify_egress_ip, wipe_named_instance, AuditEventKind,
+    BorderColor, CloneInstanceConfig, CloneIsolationMode, CowDiff, DevicePersona,
+    FleetInstanceSnapshot, FleetStateFile, GeoRegion, HostHardwareInfo, IndexedApp, InstanceGroup,
+    InstanceGroupMember, NamedInstanceConfig, NamedInstanceSummary, RegionalProxyPool,
+    SandboxConfig, SandboxSession, SandboxTelemetry, SelfTestReport, ShortcutSpec, TargetScope,
+    ToolchainKind, WindowRect,
 };
 use azez_firewall::NetworkMode;
 use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Vec2, ViewportCommand};
@@ -46,9 +49,27 @@ enum ActiveView {
 
 const HISTORY_LEN: usize = 90;
 
+fn border_to_color32(color: BorderColor) -> Color32 {
+    match color {
+        BorderColor::Cyan => Color32::from_rgb(56, 189, 248),
+        BorderColor::Purple => Color32::from_rgb(168, 85, 247),
+        BorderColor::Emerald => Color32::from_rgb(16, 185, 129),
+        BorderColor::Amber => Color32::from_rgb(245, 158, 11),
+        BorderColor::Crimson => Color32::from_rgb(239, 68, 68),
+        BorderColor::Custom(bgr) => {
+            let r = (bgr & 0xFF) as u8;
+            let g = ((bgr >> 8) & 0xFF) as u8;
+            let b = ((bgr >> 16) & 0xFF) as u8;
+            Color32::from_rgb(r, g, b)
+        }
+    }
+}
+
 /// Live tracked instance (either a Blind Clone or a Sandbox) with per-instance RAM/CPU history.
 struct TrackedInstance {
     id: String,
+    instance_name: String,
+    app_path: PathBuf,
     label: String,
     kind: &'static str,
     border: BorderColor,
@@ -67,6 +88,9 @@ struct TrackedInstance {
     shared_folder: Option<PathBuf>,
     strict_egress: bool,
     verified_egress: Option<String>,
+    target_rect: Option<WindowRect>,
+    rect_applied: bool,
+    last_rect: Option<WindowRect>,
     cpu_history: VecDeque<[f64; 2]>,
     ram_history: VecDeque<[f64; 2]>,
     disk_history: VecDeque<[f64; 2]>,
@@ -90,8 +114,19 @@ impl TrackedInstance {
     ) -> Self {
         let tel = session.telemetry();
         let id = session.session_id.clone();
+        let instance_name = label
+            .split('|')
+            .next()
+            .unwrap_or(&label)
+            .trim()
+            .trim_start_matches('@')
+            .to_string();
+        let app_path = PathBuf::from(&session.config.command);
+        let saved_rect = load_instance_window_rect(&instance_name);
         Self {
             id,
+            instance_name,
+            app_path,
             label,
             kind,
             border,
@@ -110,6 +145,9 @@ impl TrackedInstance {
             shared_folder,
             strict_egress,
             verified_egress: None,
+            target_rect: saved_rect,
+            rect_applied: false,
+            last_rect: saved_rect,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             ram_history: VecDeque::with_capacity(HISTORY_LEN),
             disk_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -119,7 +157,35 @@ impl TrackedInstance {
 
     fn sample(&mut self, elapsed_secs: f64) {
         let _ = self.session.apply_dwm_borders();
+        self.session
+            .sync_active_session_record(Some(&self.label), "gui");
         let tel = self.session.telemetry();
+
+        // Restore saved window position once the window appears, then continuously remember where the user moves it.
+        let mut pids = tel.job.active_pids.clone();
+        if !pids.contains(&tel.root_pid) {
+            pids.push(tel.root_pid);
+        }
+        if let Some((hwnd, _)) = find_window_for_pids(&pids) {
+            if !self.rect_applied {
+                if let Some(r) = self.target_rect {
+                    if set_window_rect(hwnd, r) {
+                        self.rect_applied = true;
+                        self.last_rect = Some(r);
+                    }
+                } else {
+                    self.rect_applied = true;
+                }
+            } else if let Some(cur) = get_window_rect(hwnd) {
+                if self.last_rect != Some(cur) {
+                    self.last_rect = Some(cur);
+                    if !self.instance_name.is_empty() {
+                        save_instance_window_rect(&self.instance_name, cur);
+                    }
+                }
+            }
+        }
+
         let total_cpu = tel.job.total_user_time_100ns + tel.job.total_kernel_time_100ns;
         let delta_cpu_secs = (total_cpu - self.prev_cpu_100ns).max(0) as f64 / 10_000_000.0;
         self.cpu_pct = ((delta_cpu_secs / elapsed_secs.max(0.05)) * 100.0).clamp(0.0, 100.0);
@@ -144,6 +210,7 @@ struct CloneLaunchOutcome {
     persona: DevicePersona,
     shared_folder: Option<PathBuf>,
     strict_egress: bool,
+    target_rect: Option<WindowRect>,
     result: Result<SandboxSession, String>,
 }
 
@@ -184,6 +251,8 @@ pub struct AzezApp {
     clone_strict_egress: bool,
     clone_restrict_to_folder: bool,
     saved_instances: Vec<NamedInstanceSummary>,
+    saved_groups: Vec<InstanceGroup>,
+    new_group_name: String,
 
     // Host PC Resource Reserve & Auto-Split Pool (CPU / RAM / DXGI GPU VRAM)
     host_hw: HostHardwareInfo,
@@ -193,7 +262,7 @@ pub struct AzezApp {
     host_reserve_gpu: u32,
     auto_split_on_launch: bool,
     egress_rx: Option<Receiver<(String, String)>>,
-    clone_launch_rx: Option<Receiver<CloneLaunchOutcome>>,
+    clone_launch_rxs: Vec<Receiver<CloneLaunchOutcome>>,
 
     // Quick Launch form + Specific Controls
     single_file_lock: bool,
@@ -321,6 +390,8 @@ impl AzezApp {
             clone_strict_egress: false,
             clone_restrict_to_folder: true,
             saved_instances: list_named_instances(),
+            saved_groups: load_groups(),
+            new_group_name: "4x Freebuff".to_string(),
             host_hw,
             total_pc_ram_mb,
             host_reserve_cpu: 30,
@@ -328,7 +399,7 @@ impl AzezApp {
             host_reserve_gpu: 30,
             auto_split_on_launch: true,
             egress_rx: None,
-            clone_launch_rx: None,
+            clone_launch_rxs: Vec::new(),
             single_file_lock: initial_single_file,
             target_path: initial_target.display().to_string(),
             command: initial_command,
@@ -603,12 +674,13 @@ impl AzezApp {
 
         // Run launch on a background thread so NTFS ACL setup or Electron startup NEVER freezes the GUI!
         let (tx, rx) = mpsc::channel();
-        self.clone_launch_rx = Some(rx);
+        self.clone_launch_rxs.push(rx);
         self.status_banner = Some((format!("Launching {label}..."), cyan()));
 
         // Generate a fresh unique persona for the next instance automatically
         self.clone_persona_preview =
             DevicePersona::generate_random(self.clone_region, None, self.clone_gpu_budget_pct);
+        let saved_rect = load_instance_window_rect(&clean_name);
 
         std::thread::spawn(move || {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -629,9 +701,118 @@ impl AzezApp {
                 persona,
                 shared_folder,
                 strict_egress,
+                target_rect: saved_rect,
                 result,
             });
         });
+    }
+
+    /// Launches every member in a saved Instance Group simultaneously, auto-balancing CPU/RAM/GPU
+    /// across all of them and restoring every window to its exact saved screen position.
+    fn launch_group(&mut self, group: &InstanceGroup) {
+        if group.members.is_empty() {
+            self.status_banner = Some(("Group has no members to launch.".to_string(), amber()));
+            return;
+        }
+        if group.auto_balance {
+            self.auto_split_on_launch = true;
+        }
+        let total_after = self.instances.len() + group.members.len();
+        let (cpu_cap, ram_cap, gpu_cap) = compute_auto_split(
+            self.host_reserve_cpu,
+            self.host_reserve_ram_mb,
+            self.host_reserve_gpu,
+            self.total_pc_ram_mb,
+            total_after.max(1),
+        );
+
+        for (idx, m) in group.members.iter().enumerate() {
+            let clean_name = normalize_instance_name(&m.instance_name);
+            let persona = DevicePersona::generate_random(m.region, None, gpu_cap);
+            let restrict_folder = m.isolation_mode == CloneIsolationMode::FullSandbox;
+            let cfg = CloneInstanceConfig {
+                app_path: m.app_path.clone(),
+                instance_name: clean_name.clone(),
+                args: Vec::new(),
+                border_color: m.border_color,
+                network_mode: NetworkMode::FullMonitored,
+                inject_chromium_user_data_dir: true,
+                max_ram_mb: Some(ram_cap),
+                cpu_rate_percent: Some(cpu_cap),
+                isolation_mode: m.isolation_mode,
+                persona: Some(persona.clone()),
+                shared_folder: m.shared_dir.clone(),
+                strict_egress: false,
+                restrict_to_single_folder: restrict_folder,
+            };
+            let _ = ensure_named_instance(NamedInstanceConfig {
+                name: clean_name.clone(),
+                command: m.app_path.display().to_string(),
+                args: Vec::new(),
+                workspace_path: m.shared_dir.clone().unwrap_or_else(|| {
+                    m.app_path
+                        .parent()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                }),
+                max_ram_mb: ram_cap,
+                cpu_rate_percent: cpu_cap,
+                network_mode: NetworkMode::FullMonitored,
+                border_color: m.border_color,
+            });
+            let app_stem = m
+                .app_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("App")
+                .to_string();
+            let label = format!("@{clean_name} | {app_stem}");
+            let border = m.border_color;
+            let shared_folder = m.shared_dir.clone();
+            let mode = m.isolation_mode;
+            let target_rect = m
+                .saved_rect
+                .or_else(|| load_instance_window_rect(&clean_name));
+
+            let (tx, rx) = mpsc::channel();
+            self.clone_launch_rxs.push(rx);
+            std::thread::spawn(move || {
+                if idx > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis((idx as u64) * 180));
+                }
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    launch_cloned_instance(cfg)
+                }));
+                let result = match res {
+                    Ok(Ok(sess)) => Ok(sess),
+                    Ok(Err(e)) => Err(format!("Launch failed: {e}")),
+                    Err(_) => Err("Launch aborted safely.".to_string()),
+                };
+                let _ = tx.send(CloneLaunchOutcome {
+                    label,
+                    border,
+                    cpu_cap,
+                    ram_cap,
+                    gpu_cap,
+                    mode,
+                    persona,
+                    shared_folder,
+                    strict_egress: false,
+                    target_rect,
+                    result,
+                });
+            });
+        }
+        self.status_banner = Some((
+            format!(
+                "Launching group '{}' ({} instances, auto-balanced: {}% CPU / {} MB RAM each)...",
+                group.name,
+                group.members.len(),
+                cpu_cap,
+                ram_cap
+            ),
+            emerald(),
+        ));
     }
 
     fn launch_sandbox(&mut self) {
@@ -754,47 +935,56 @@ impl AzezApp {
                 self.apps_rx = None;
             }
         }
-        // Receive background clone launch completion (keeps UI 100% responsive)
-        if let Some(rx) = &self.clone_launch_rx {
-            if let Ok(outcome) = rx.try_recv() {
-                self.clone_launch_rx = None;
-                match outcome.result {
-                    Ok(sess) => {
-                        let id = sess.session_id.clone();
-                        let tracked = TrackedInstance::new(
-                            outcome.label.clone(),
-                            "Clone",
-                            outcome.border,
-                            sess,
-                            outcome.cpu_cap,
-                            outcome.ram_cap,
-                            outcome.gpu_cap,
-                            outcome.mode,
-                            Some(outcome.persona.clone()),
-                            outcome.shared_folder,
-                            outcome.strict_egress,
-                        );
-                        self.instances.push(tracked);
-                        self.selected_instance_id = Some(id);
-                        self.saved_instances = list_named_instances();
-                        self.persist_fleet_snapshot();
-                        if self.auto_split_on_launch && self.instances.len() > 1 {
-                            self.auto_split_all_instances();
-                        } else {
-                            self.status_banner = Some((
-                                format!(
-                                    "Launched {} [{} | {}].",
-                                    outcome.label,
-                                    outcome.mode.short_badge(),
-                                    outcome.persona.region.label()
-                                ),
-                                emerald(),
-                            ));
-                        }
+        // Receive background clone & group launch completions (keeps UI 100% responsive)
+        let mut completed = Vec::new();
+        self.clone_launch_rxs.retain(|rx| match rx.try_recv() {
+            Ok(outcome) => {
+                completed.push(outcome);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        });
+        for outcome in completed {
+            match outcome.result {
+                Ok(sess) => {
+                    let id = sess.session_id.clone();
+                    let mut tracked = TrackedInstance::new(
+                        outcome.label.clone(),
+                        "Clone",
+                        outcome.border,
+                        sess,
+                        outcome.cpu_cap,
+                        outcome.ram_cap,
+                        outcome.gpu_cap,
+                        outcome.mode,
+                        Some(outcome.persona.clone()),
+                        outcome.shared_folder,
+                        outcome.strict_egress,
+                    );
+                    if outcome.target_rect.is_some() {
+                        tracked.target_rect = outcome.target_rect;
                     }
-                    Err(msg) => {
-                        self.status_banner = Some((msg, crimson()));
+                    self.instances.push(tracked);
+                    self.selected_instance_id = Some(id);
+                    self.saved_instances = list_named_instances();
+                    self.persist_fleet_snapshot();
+                    if self.auto_split_on_launch && self.instances.len() > 1 {
+                        self.auto_split_all_instances();
+                    } else {
+                        self.status_banner = Some((
+                            format!(
+                                "Launched {} [{} | {}].",
+                                outcome.label,
+                                outcome.mode.short_badge(),
+                                outcome.persona.region.label()
+                            ),
+                            emerald(),
+                        ));
                     }
+                }
+                Err(msg) => {
+                    self.status_banner = Some((msg, crimson()));
                 }
             }
         }
@@ -1378,7 +1568,14 @@ impl AzezApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Window Border:").color(text_secondary()));
                 for &color in BorderColor::presets() {
-                    ui.selectable_value(&mut self.clone_border_color, color, color.label());
+                    let c32 = border_to_color32(color);
+                    let selected = self.clone_border_color == color;
+                    let text = RichText::new(format!("● {}", color.label()))
+                        .color(c32)
+                        .strong();
+                    if ui.selectable_label(selected, text).clicked() {
+                        self.clone_border_color = color;
+                    }
                 }
             });
 
@@ -1661,6 +1858,185 @@ impl AzezApp {
             });
         });
 
+        // Instance Groups (1-Click Multi-Launch + Auto-Balance + Exact Screen Position Restore)
+        ui.add_space(12.0);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "INSTANCE GROUPS — 1-CLICK MULTI-LAUNCH ({})",
+                        self.saved_groups.len()
+                    ))
+                    .size(11.0)
+                    .strong()
+                    .color(text_muted()),
+                );
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Group Name:").color(text_secondary()));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_group_name)
+                        .desired_width(170.0)
+                        .hint_text("e.g. 4x Freebuff"),
+                );
+                let open_count = self.instances.len();
+                let save_label = format!("Save {open_count} Open Window(s) as Group");
+                if ui
+                    .add_enabled(
+                        open_count > 0 && !self.new_group_name.trim().is_empty(),
+                        egui::Button::new(
+                            RichText::new(save_label)
+                                .size(11.5)
+                                .color(Color32::BLACK)
+                                .strong(),
+                        )
+                        .fill(cyan()),
+                    )
+                    .clicked()
+                {
+                    let members: Vec<InstanceGroupMember> = self
+                        .instances
+                        .iter()
+                        .map(|inst| {
+                            let mut pids = inst.last_tel.job.active_pids.clone();
+                            if !pids.contains(&inst.last_tel.root_pid) {
+                                pids.push(inst.last_tel.root_pid);
+                            }
+                            let live_rect = find_window_for_pids(&pids)
+                                .and_then(|(h, _)| get_window_rect(h))
+                                .or(inst.last_rect);
+                            if let Some(r) = live_rect {
+                                save_instance_window_rect(&inst.instance_name, r);
+                            }
+                            InstanceGroupMember {
+                                instance_name: inst.instance_name.clone(),
+                                app_path: inst.app_path.clone(),
+                                border_color: inst.border,
+                                isolation_mode: inst.isolation_mode,
+                                region: inst
+                                    .persona
+                                    .as_ref()
+                                    .map(|p| p.region)
+                                    .unwrap_or(GeoRegion::AutoRandom),
+                                shared_dir: inst.shared_folder.clone(),
+                                saved_rect: live_rect,
+                            }
+                        })
+                        .collect();
+                    let grp = InstanceGroup {
+                        name: self.new_group_name.trim().to_string(),
+                        auto_balance: true,
+                        members,
+                    };
+                    match upsert_group(grp.clone()) {
+                        Ok(all) => {
+                            self.saved_groups = all;
+                            self.status_banner = Some((
+                                format!(
+                                    "Saved group '{}' with {} instance(s) and exact screen positions.",
+                                    grp.name,
+                                    grp.members.len()
+                                ),
+                                emerald(),
+                            ));
+                        }
+                        Err(e) => {
+                            self.status_banner =
+                                Some((format!("Failed to save group: {e}"), crimson()));
+                        }
+                    }
+                }
+            });
+
+            if self.saved_groups.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Open your instances (e.g. 4 Freebuffs), position them where you want on screen, then click Save to launch & auto-balance them all in 1 click.")
+                        .size(11.5)
+                        .color(text_muted()),
+                );
+            } else {
+                ui.add_space(6.0);
+                let mut group_to_launch: Option<InstanceGroup> = None;
+                let mut group_to_delete: Option<String> = None;
+
+                for grp in &self.saved_groups {
+                    egui::Frame::new()
+                        .fill(bg_canvas())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&grp.name)
+                                        .strong()
+                                        .size(13.5)
+                                        .color(text_primary()),
+                                );
+                                status_pill(
+                                    ui,
+                                    &format!("{} instances · Auto-Balance", grp.members.len()),
+                                    emerald(),
+                                    bg_card_hover(),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Delete").clicked() {
+                                            group_to_delete = Some(grp.name.clone());
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Launch Group")
+                                                        .size(11.5)
+                                                        .color(Color32::BLACK)
+                                                        .strong(),
+                                                )
+                                                .fill(emerald()),
+                                            )
+                                            .clicked()
+                                        {
+                                            group_to_launch = Some(grp.clone());
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for m in &grp.members {
+                                    let pos_txt = m
+                                        .saved_rect
+                                        .map(|r| format!(" ({},{} {}x{})", r.x, r.y, r.width, r.height))
+                                        .unwrap_or_default();
+                                    status_pill(
+                                        ui,
+                                        &format!("@{} · {}{}", m.instance_name, m.border_color.label(), pos_txt),
+                                        border_to_color32(m.border_color),
+                                        bg_card_hover(),
+                                    );
+                                }
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
+
+                if let Some(g) = group_to_launch {
+                    self.launch_group(&g);
+                }
+                if let Some(del) = group_to_delete {
+                    if let Ok(all) = delete_group(&del) {
+                        self.saved_groups = all;
+                        self.status_banner = Some((format!("Deleted group '{del}'."), amber()));
+                    }
+                }
+            }
+        });
+
         // Saved Named Persistent Instances (`@<name>`) & Memory Cards
         if !self.saved_instances.is_empty() {
             ui.add_space(12.0);
@@ -1716,7 +2092,7 @@ impl AzezApp {
                                 status_pill(
                                     ui,
                                     item.config.border_color.label(),
-                                    cyan(),
+                                    border_to_color32(item.config.border_color),
                                     bg_card_hover(),
                                 );
                                 ui.label(

@@ -17,6 +17,8 @@ pub mod detonate;
 pub mod dwm_border;
 pub mod error;
 pub mod fleet;
+pub mod groups;
+pub mod gui_bridge;
 pub mod honeypot;
 pub mod instance;
 pub mod integration;
@@ -49,8 +51,18 @@ pub use error::{AzezError, Result};
 pub use fleet::{
     active_sessions_dir, detect_host_hardware, fleet_state_path, list_active_sessions,
     load_fleet_state, query_dxgi_gpu_vram, remove_active_session, save_fleet_state,
-    send_session_command, take_session_command, write_active_session, ActiveExternalSession,
-    FleetInstanceSnapshot, FleetResourceManager, FleetStateFile, HostHardwareInfo,
+    send_session_command, send_session_inbox, take_session_command, take_session_inbox,
+    write_active_session, ActiveExternalSession, FleetInstanceSnapshot, FleetResourceManager,
+    FleetStateFile, HostHardwareInfo,
+};
+pub use groups::{
+    delete_group, groups_file_path, load_groups, save_groups, upsert_group, InstanceGroup,
+    InstanceGroupMember,
+};
+pub use gui_bridge::{
+    find_window_for_pids, get_window_rect, load_instance_window_rect, pick_free_localhost_port,
+    read_gui_instance_text, save_instance_window_rect, send_text_to_gui_instance, set_window_rect,
+    GuiSnapshot, WindowRect,
 };
 pub use instance::{
     ensure_named_instance, inspect_named_instance, list_named_instances, named_instance_dir,

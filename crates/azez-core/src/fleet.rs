@@ -239,6 +239,20 @@ pub struct ActiveExternalSession {
     pub ram_cap_mb: u64,
     pub egress: String,
     pub updated_epoch_secs: u64,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub workspace_path: Option<String>,
+    #[serde(default)]
+    pub hwnd: Option<isize>,
+    #[serde(default)]
+    pub window_title: Option<String>,
+    #[serde(default)]
+    pub cdp_port: Option<u16>,
+    #[serde(default)]
+    pub all_pids: Vec<u32>,
+    #[serde(default)]
+    pub supports_stdin: bool,
 }
 
 /// Directory storing live external session JSON files (`%LOCALAPPDATA%\AzezDefender\active_sessions`).
@@ -288,6 +302,53 @@ pub fn remove_active_session(session_id: &str) {
         .collect();
     let _ = std::fs::remove_file(dir.join(format!("{safe_id}.json")));
     let _ = std::fs::remove_file(dir.join(format!("{safe_id}.cmd")));
+    let _ = std::fs::remove_file(dir.join(format!("{safe_id}.inbox")));
+}
+
+/// Appends a prompt/message line to an external session's stdin inbox queue.
+pub fn send_session_inbox(session_id: &str, text: &str) -> Result<()> {
+    use std::io::Write;
+    let dir = active_sessions_dir();
+    std::fs::create_dir_all(&dir)?;
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{safe_id}.inbox")))?;
+    writeln!(f, "{text}")?;
+    Ok(())
+}
+
+/// Atomically drains any pending stdin inbox text for `session_id`.
+pub fn take_session_inbox(session_id: &str) -> Option<String> {
+    let dir = active_sessions_dir();
+    let safe_id: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let p = dir.join(format!("{safe_id}.inbox"));
+    let raw = std::fs::read_to_string(&p).ok()?;
+    let _ = std::fs::remove_file(&p);
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
 }
 
 /// Lists all fresh live external sessions (filtering out stale records older than 60s).

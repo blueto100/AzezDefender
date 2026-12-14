@@ -88,6 +88,7 @@ pub struct SandboxSession {
     pub audit: AuditLog,
     pub startup_ms: u128,
     pub root_pid: u32,
+    pub cdp_port: Option<u16>,
     started_at: Instant,
     process_handle: HANDLE,
     appcontainer: Option<AppContainerProfile>,
@@ -337,15 +338,28 @@ impl SandboxSession {
 
         // Audit #2: Automatically inject `--user-data-dir` for known Chromium/Electron/singleton
         // apps so they cannot hand off IPC to an existing host browser/Electron PID.
+        // Also assign an ephemeral localhost `--remote-debugging-port` so the host MCP bridge
+        // can inspect DOM text & deliver prompts in the background without stealing focus.
         let mut effective_args = config.args.clone();
-        if is_chromium_or_electron_app(Path::new(&config.command))
-            && !effective_args
+        let mut cdp_port: Option<u16> = None;
+        if is_chromium_or_electron_app(Path::new(&config.command)) {
+            if !effective_args
                 .iter()
                 .any(|a| a.starts_with("--user-data-dir"))
-        {
-            let ud = vfs.root.join("UserData");
-            let _ = std::fs::create_dir_all(&ud);
-            effective_args.push(format!("--user-data-dir={}", ud.display()));
+            {
+                let ud = vfs.root.join("UserData");
+                let _ = std::fs::create_dir_all(&ud);
+                effective_args.push(format!("--user-data-dir={}", ud.display()));
+            }
+            if !effective_args
+                .iter()
+                .any(|a| a.starts_with("--remote-debugging-port"))
+            {
+                if let Some(port) = crate::gui_bridge::pick_free_localhost_port() {
+                    effective_args.push(format!("--remote-debugging-port={port}"));
+                    cdp_port = Some(port);
+                }
+            }
         }
 
         let (stdin_writer_opt, child_stdio_pipes) =
@@ -423,12 +437,13 @@ impl SandboxSession {
             format!("PID {root_pid} started in {startup_ms}ms: {cmd_preview}"),
         );
 
-        Ok(Self {
+        let session = Self {
             session_id,
             config,
             audit,
             startup_ms,
             root_pid,
+            cdp_port,
             started_at: Instant::now(),
             process_handle,
             appcontainer,
@@ -441,7 +456,92 @@ impl SandboxSession {
             honeypot,
             stdin_writer: stdin_writer_opt,
             _audit_watcher: audit_watcher,
-        })
+        };
+        session.sync_active_session_record(None, "session");
+        Ok(session)
+    }
+
+    /// Publishes this live session's current PID tree, HWND, window title, CDP port,
+    /// RAM usage, and workspace into `%LOCALAPPDATA%\AzezDefender\active_sessions\`
+    /// so `azez-defender` MCP and `azez-ui` can discover and orchestrate it in real time.
+    /// Also polls any pending MCP control commands (`freeze`/`resume`/`kill`) or stdin inbox lines.
+    pub fn sync_active_session_record(&self, label_override: Option<&str>, source: &str) {
+        if let Some(cmd) = crate::fleet::take_session_command(&self.session_id) {
+            match cmd.as_str() {
+                "freeze" => {
+                    let _ = self.freeze();
+                }
+                "resume" => {
+                    let _ = self.resume();
+                }
+                "kill" => {
+                    let _ = self.kill();
+                }
+                _ => {}
+            }
+        }
+        if let Some(inbox_text) = crate::fleet::take_session_inbox(&self.session_id) {
+            let _ = self.send_stdin(&inbox_text);
+        }
+
+        let tel = self.telemetry();
+        let mut pids = tel.job.active_pids.clone();
+        if !pids.contains(&self.root_pid) {
+            pids.push(self.root_pid);
+        }
+        let win_info = crate::gui_bridge::find_window_for_pids(&pids);
+        let (hwnd, window_title) = match win_info {
+            Some((h, t)) => (Some(h), Some(t)),
+            None => (None, None),
+        };
+        let label = label_override
+            .map(String::from)
+            .or_else(|| self.config.profile_name.clone())
+            .unwrap_or_else(|| {
+                Path::new(&self.config.command)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("sandbox")
+                    .to_string()
+            });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let rec = crate::fleet::ActiveExternalSession {
+            session_id: self.session_id.clone(),
+            label,
+            source: source.to_string(),
+            slot: None,
+            account: self.config.profile_name.clone(),
+            pid: self.root_pid,
+            branch: None,
+            worktree_path: Some(self.config.target.path().display().to_string()),
+            log_path: self
+                .config
+                .capture_output_log
+                .as_ref()
+                .map(|p| p.display().to_string()),
+            state: if tel.running {
+                "running".to_string()
+            } else {
+                format!("exited({})", tel.exit_code.unwrap_or(0))
+            },
+            cpu_pct: 0.0,
+            cpu_cap_pct: self.config.cpu_rate_percent.unwrap_or(100),
+            ram_mb: ((tel.job.total_ram_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0,
+            ram_cap_mb: self.config.max_ram_mb.unwrap_or(0),
+            egress: self.config.network_mode.to_string(),
+            updated_epoch_secs: now,
+            command: Some(self.config.command.clone()),
+            workspace_path: Some(self.config.target.path().display().to_string()),
+            hwnd,
+            window_title,
+            cdp_port: self.cdp_port,
+            all_pids: pids,
+            supports_stdin: self.stdin_writer.is_some(),
+        };
+        let _ = crate::fleet::write_active_session(&rec);
     }
 
     /// Writes `text` directly into the sandboxed child's piped `stdin`.
@@ -714,6 +814,7 @@ impl Drop for SandboxSession {
         self.dacl_guard.rollback();
         self.firewall_guard.cleanup();
         self.vfs.cleanup();
+        crate::fleet::remove_active_session(&self.session_id);
     }
 }
 

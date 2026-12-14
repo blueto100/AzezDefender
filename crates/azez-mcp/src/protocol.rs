@@ -295,7 +295,7 @@ mod tests {
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/list"}),
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 13);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
 
         let res = dispatch_jsonrpc_message(
             &mut orch,

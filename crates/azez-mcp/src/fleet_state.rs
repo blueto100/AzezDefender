@@ -14,10 +14,12 @@ use crate::worktree::{
 };
 use anyhow::{bail, Context, Result};
 use azez_core::{
-    ensure_named_instance, list_named_instances, named_instance_dir, normalize_instance_name,
-    remove_active_session, take_session_command, wipe_named_instance, write_active_session,
-    ActiveExternalSession, BorderColor, FleetResourceManager, NamedInstanceConfig, SandboxConfig,
-    SandboxSession, TargetScope, ToolchainKind,
+    ensure_named_instance, inspect_named_instance, list_active_sessions, list_named_instances,
+    load_groups, named_instance_dir, normalize_instance_name, read_gui_instance_text,
+    remove_active_session, send_session_command, send_session_inbox, send_text_to_gui_instance,
+    take_session_command, wipe_named_instance, write_active_session, ActiveExternalSession,
+    BorderColor, FleetResourceManager, NamedInstanceConfig, SandboxConfig, SandboxSession,
+    TargetScope, ToolchainKind,
 };
 use azez_firewall::NetworkMode;
 use serde::{Deserialize, Serialize};
@@ -872,8 +874,10 @@ impl FleetOrchestrator {
             .collect();
 
         let mut active = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
         for s in self.slots.values() {
             let tel = s.session.telemetry();
+            seen_ids.insert(tel.session_id.clone());
             active.push(json!({
                 "session_id": tel.session_id,
                 "kind": "fleet_slot",
@@ -883,11 +887,14 @@ impl FleetOrchestrator {
                 "running": tel.running,
                 "frozen": s.frozen,
                 "ram_mb": ((tel.job.total_ram_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0,
-                "honeypot_triggered": tel.honeypot_triggered
+                "honeypot_triggered": tel.honeypot_triggered,
+                "supports_stdin": true,
+                "cdp_port": s.session.cdp_port
             }));
         }
         for a in self.adhoc.values() {
             let tel = a.session.telemetry();
+            seen_ids.insert(tel.session_id.clone());
             active.push(json!({
                 "session_id": tel.session_id,
                 "kind": "sandbox",
@@ -897,12 +904,50 @@ impl FleetOrchestrator {
                 "running": tel.running,
                 "frozen": a.frozen,
                 "ram_mb": ((tel.job.total_ram_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0,
-                "honeypot_triggered": tel.honeypot_triggered
+                "honeypot_triggered": tel.honeypot_triggered,
+                "supports_stdin": true,
+                "cdp_port": a.session.cdp_port
+            }));
+        }
+        // Include ALL live GUI-launched and external CLI instances (e.g. Freebuff windows opened in azez-ui)
+        for ext in list_active_sessions() {
+            if seen_ids.contains(&ext.session_id) {
+                continue;
+            }
+            active.push(json!({
+                "session_id": ext.session_id,
+                "kind": ext.source,
+                "label": ext.label,
+                "instance": ext.account,
+                "pid": ext.pid,
+                "running": ext.state == "running",
+                "state": ext.state,
+                "ram_mb": ext.ram_mb,
+                "command": ext.command,
+                "workspace_path": ext.workspace_path,
+                "window_title": ext.window_title,
+                "hwnd": ext.hwnd,
+                "cdp_port": ext.cdp_port,
+                "supports_stdin": ext.supports_stdin,
+                "supports_gui_control": ext.cdp_port.is_some() || ext.hwnd.is_some()
             }));
         }
 
+        let groups: Vec<Value> = load_groups()
+            .into_iter()
+            .map(|g| {
+                json!({
+                    "name": g.name,
+                    "auto_balance": g.auto_balance,
+                    "member_count": g.members.len(),
+                    "members": g.members.iter().map(|m| format!("@{}", m.instance_name)).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
         json!({
             "saved_instances": saved,
+            "saved_groups": groups,
             "active_sessions": active,
             "host_gpu": {
                 "name": self.resource_mgr.host.gpu_name,
@@ -910,6 +955,172 @@ impl FleetOrchestrator {
                 "used_vram_mb": self.resource_mgr.host.used_vram_mb
             }
         })
+    }
+
+    fn find_external_session(&self, target: &str) -> Option<ActiveExternalSession> {
+        let needle = target.trim().trim_start_matches('@').to_lowercase();
+        list_active_sessions().into_iter().find(|s| {
+            s.session_id.eq_ignore_ascii_case(target.trim())
+                || s.label.trim_start_matches('@').to_lowercase() == needle
+                || s.label.to_lowercase().contains(&needle)
+                || s.account
+                    .as_deref()
+                    .map(|a| a.trim_start_matches('@').to_lowercase() == needle)
+                    .unwrap_or(false)
+        })
+    }
+
+    /// Inspects any open GUI/CLI instance or saved `@instance` vault (live UI text, logs, workspace & vault files).
+    pub fn inspect_instance(
+        &mut self,
+        target: &str,
+        include_ui_text: bool,
+        tail_lines: usize,
+    ) -> Result<Value> {
+        self.poll_gui_commands();
+        self.sync_external_sessions();
+
+        let mut report = serde_json::Map::new();
+        report.insert("target".to_string(), json!(target));
+
+        if let Some(ext) = self.find_external_session(target) {
+            report.insert("live_session".to_string(), serde_json::to_value(&ext)?);
+            if include_ui_text && (ext.cdp_port.is_some() || ext.hwnd.is_some()) {
+                match read_gui_instance_text(ext.hwnd, ext.cdp_port) {
+                    Ok(snap) => {
+                        report.insert("gui_snapshot".to_string(), serde_json::to_value(snap)?);
+                    }
+                    Err(e) => {
+                        report.insert("gui_snapshot_error".to_string(), json!(e.to_string()));
+                    }
+                }
+            }
+            if let Some(ref lp) = ext.log_path {
+                if let Ok(raw) = std::fs::read_to_string(lp) {
+                    let lines: Vec<&str> = raw.lines().collect();
+                    let start = lines.len().saturating_sub(tail_lines.max(1));
+                    report.insert("log_tail".to_string(), json!(lines[start..].join("\n")));
+                }
+            }
+            if let Some(ref ws) = ext.workspace_path {
+                let mut ws_files = Vec::new();
+                if let Ok(rd) = std::fs::read_dir(ws) {
+                    for entry in rd.flatten().take(60) {
+                        ws_files.push(entry.file_name().to_string_lossy().to_string());
+                    }
+                }
+                report.insert("workspace_entries".to_string(), json!(ws_files));
+            }
+        }
+
+        let norm = normalize_instance_name(target);
+        if let Ok((summary, files)) = inspect_named_instance(&norm) {
+            let file_list: Vec<Value> = files
+                .into_iter()
+                .take(80)
+                .map(|(p, sz)| json!({ "path": p.display().to_string(), "bytes": sz }))
+                .collect();
+            report.insert(
+                "saved_vault".to_string(),
+                json!({
+                    "instance": format!("@{}", summary.name),
+                    "command": summary.config.command,
+                    "workspace_path": summary.config.workspace_path.display().to_string(),
+                    "disk_mb": ((summary.disk_bytes as f64 / (1024.0 * 1024.0)) * 100.0).round() / 100.0,
+                    "files": file_list
+                }),
+            );
+        }
+
+        if report.len() == 1 {
+            bail!("No open session or saved @instance found matching '{target}'.");
+        }
+        Ok(Value::Object(report))
+    }
+
+    /// Sends a prompt/message directly into ANY open instance (MCP slot, GUI CLI stdin, Electron CDP, or Win32 HWND).
+    pub fn talk_to_instance(&mut self, target: &str, message: &str, submit: bool) -> Result<Value> {
+        let slot_num = target
+            .trim()
+            .strip_prefix("slot-")
+            .or_else(|| target.trim().strip_prefix("agent-"))
+            .unwrap_or(target.trim())
+            .parse::<usize>()
+            .ok();
+
+        if let Some(slot) = slot_num {
+            if self.slots.contains_key(&slot) {
+                return self.send_followup(slot, message);
+            }
+        }
+
+        if let Some(ext) = self.find_external_session(target) {
+            if ext.cdp_port.is_some() || ext.hwnd.is_some() {
+                let detail = send_text_to_gui_instance(ext.hwnd, ext.cdp_port, message, submit)?;
+                return Ok(json!({
+                    "delivered": true,
+                    "target": target,
+                    "session_id": ext.session_id,
+                    "label": ext.label,
+                    "detail": detail
+                }));
+            }
+            if ext.supports_stdin {
+                send_session_inbox(&ext.session_id, message)?;
+                return Ok(json!({
+                    "delivered": true,
+                    "target": target,
+                    "session_id": ext.session_id,
+                    "label": ext.label,
+                    "detail": format!("Queued {} chars into live stdin inbox for {}", message.len(), ext.label)
+                }));
+            }
+            bail!(
+                "Open session '{}' (PID {}) has no visible GUI window, CDP port, or stdin pipe.",
+                ext.label,
+                ext.pid
+            );
+        }
+
+        bail!(
+            "No running instance found matching '{target}'. Launch it in azez-ui or via launch_sandbox first."
+        )
+    }
+
+    /// Sends a message to multiple (or ALL currently open) instances in one orchestration call.
+    pub fn broadcast_to_instances(
+        &mut self,
+        targets: Vec<String>,
+        message: &str,
+        submit: bool,
+    ) -> Result<Value> {
+        let resolved: Vec<String> = if targets.is_empty() {
+            list_active_sessions()
+                .into_iter()
+                .filter(|s| s.state == "running")
+                .map(|s| s.session_id)
+                .collect()
+        } else {
+            targets
+        };
+        if resolved.is_empty() {
+            bail!("No running AzezDefender instances found to broadcast to.");
+        }
+        let mut results = Vec::new();
+        for t in resolved {
+            match self.talk_to_instance(&t, message, submit) {
+                Ok(v) => results.push(v),
+                Err(e) => results.push(json!({
+                    "delivered": false,
+                    "target": t,
+                    "error": e.to_string()
+                })),
+            }
+        }
+        Ok(json!({
+            "broadcast_count": results.len(),
+            "results": results
+        }))
     }
 
     pub fn control_sandbox(&mut self, target: &str, action: &str) -> Result<String> {
@@ -1008,6 +1219,16 @@ impl FleetOrchestrator {
             };
         }
 
+        if let Some(ext) = self.find_external_session(target) {
+            if matches!(act.as_str(), "freeze" | "resume" | "kill") {
+                send_session_command(&ext.session_id, &act)?;
+                return Ok(format!(
+                    "Queued '{act}' command for external GUI/CLI session '{}' (PID {}).",
+                    ext.label, ext.pid
+                ));
+            }
+        }
+
         bail!("No active slot or sandbox found matching target '{target}'")
     }
 
@@ -1088,6 +1309,13 @@ impl FleetOrchestrator {
                 ram_cap_mb: active.ram_cap_mb,
                 egress: active.proxy.clone().unwrap_or_else(|| "Direct".to_string()),
                 updated_epoch_secs: now,
+                command: Some(active.session.config.command.clone()),
+                workspace_path: Some(active.worktree_path.display().to_string()),
+                hwnd: None,
+                window_title: None,
+                cdp_port: active.session.cdp_port,
+                all_pids: tel.job.active_pids.clone(),
+                supports_stdin: true,
             };
             let _ = write_active_session(&rec);
         }
@@ -1118,6 +1346,13 @@ impl FleetOrchestrator {
                 ram_cap_mb: a.ram_cap_mb,
                 egress: a.proxy.clone().unwrap_or_else(|| "Direct".to_string()),
                 updated_epoch_secs: now,
+                command: Some(a.session.config.command.clone()),
+                workspace_path: Some(a.session.config.target.path().display().to_string()),
+                hwnd: None,
+                window_title: None,
+                cdp_port: a.session.cdp_port,
+                all_pids: tel.job.active_pids.clone(),
+                supports_stdin: true,
             };
             let _ = write_active_session(&rec);
         }

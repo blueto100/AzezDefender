@@ -197,6 +197,45 @@ pub fn all_tool_definitions() -> Value {
                 },
                 "required": ["target", "action"]
             }
+        },
+        {
+            "name": "inspect_instance",
+            "description": "Inspect any open GUI/CLI AzezDefender instance (including Freebuff/Electron windows opened in azez-ui) or saved @instance vault: returns live rendered UI text (via background Electron CDP or Win32 HWND), log tail, workspace entries, and saved vault files.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Session ID, @instance name (e.g. '@Lamp_Banzino', '@Agent_1'), window label, or slot number" },
+                    "include_ui_text": { "type": "boolean", "default": true },
+                    "tail_lines": { "type": "integer", "minimum": 1, "maximum": 500, "default": 80 }
+                },
+                "required": ["target"]
+            }
+        },
+        {
+            "name": "talk_to_instance",
+            "description": "Send a prompt or message directly into ANY open AzezDefender instance natively — supports Electron/Chromium desktop apps (like Freebuff.exe via zero-focus-steal background CDP DOM injection), native Win32 GUI windows, and interactive CLI agents.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Session ID, @instance name (e.g. '@Agent_1'), label, or slot number" },
+                    "message": { "type": "string", "description": "Prompt or text message to deliver into the instance" },
+                    "submit": { "type": "boolean", "default": true, "description": "Press Enter / submit after inserting the prompt" }
+                },
+                "required": ["target", "message"]
+            }
+        },
+        {
+            "name": "broadcast_to_instances",
+            "description": "Deliver a coordinated prompt to multiple (or ALL currently open) AzezDefender GUI/CLI instances in one call.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "targets": { "type": "array", "items": { "type": "string" }, "description": "Optional list of target session IDs or @instance names; omit or pass empty array to broadcast to ALL currently running instances" },
+                    "message": { "type": "string" },
+                    "submit": { "type": "boolean", "default": true }
+                },
+                "required": ["message"]
+            }
         }
     ])
 }
@@ -448,6 +487,42 @@ pub fn handle_tool_call(orch: &mut FleetOrchestrator, name: &str, args: &Value) 
                 .context("Missing required string parameter 'action'")?;
             orch.control_sandbox(target, action)
         }
+        "inspect_instance" => {
+            let target = args
+                .get("target")
+                .and_then(Value::as_str)
+                .context("Missing required string parameter 'target'")?;
+            let include_ui_text = args
+                .get("include_ui_text")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let tail_lines = args.get("tail_lines").and_then(Value::as_u64).unwrap_or(80) as usize;
+            let res = orch.inspect_instance(target, include_ui_text, tail_lines)?;
+            Ok(serde_json::to_string_pretty(&res)?)
+        }
+        "talk_to_instance" => {
+            let target = args
+                .get("target")
+                .and_then(Value::as_str)
+                .context("Missing required string parameter 'target'")?;
+            let message = args
+                .get("message")
+                .and_then(Value::as_str)
+                .context("Missing required string parameter 'message'")?;
+            let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(true);
+            let res = orch.talk_to_instance(target, message, submit)?;
+            Ok(serde_json::to_string_pretty(&res)?)
+        }
+        "broadcast_to_instances" => {
+            let targets = str_array(args, "targets");
+            let message = args
+                .get("message")
+                .and_then(Value::as_str)
+                .context("Missing required string parameter 'message'")?;
+            let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(true);
+            let res = orch.broadcast_to_instances(targets, message, submit)?;
+            Ok(serde_json::to_string_pretty(&res)?)
+        }
         unknown => bail!("Unknown MCP tool '{unknown}'"),
     }
 }
@@ -460,7 +535,7 @@ mod tests {
     fn exposes_all_thirteen_tools_with_valid_input_schemas() {
         let defs = all_tool_definitions();
         let arr = defs.as_array().expect("tools array");
-        assert_eq!(arr.len(), 13);
+        assert_eq!(arr.len(), 16);
         let names: Vec<&str> = arr
             .iter()
             .map(|t| t["name"].as_str().expect("tool name"))
@@ -479,6 +554,9 @@ mod tests {
             "launch_sandbox",
             "list_instances_and_sessions",
             "control_sandbox",
+            "inspect_instance",
+            "talk_to_instance",
+            "broadcast_to_instances",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
