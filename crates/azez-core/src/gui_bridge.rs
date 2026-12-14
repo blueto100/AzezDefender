@@ -307,87 +307,78 @@ fn send_hwnd_uia_prompt(raw_hwnd: isize, message: &str, submit: bool) -> Result<
     let submit_ps = if submit { "$true" } else { "$false" };
     let script = format!(
         r#"
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class AzezWinFocus {{
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-}}
-"@
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $h = [IntPtr]({raw_hwnd})
-[AzezWinFocus]::ShowWindow($h, 9) | Out-Null
-[AzezWinFocus]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null
-[AzezWinFocus]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0003) | Out-Null
-[AzezWinFocus]::SetForegroundWindow($h) | Out-Null
-Start-Sleep -Milliseconds 220
-
 $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
-$clicked = $false
-$matchedName = ""
-if ($null -ne $el) {{
-  $editCond = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Edit
-  )
-  $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
-  $best = $null
-  $bestTop = -99999.0
-  for ($i = 0; $i -lt $edits.Count; $i++) {{
-    $e = $edits[$i]
-    $r = $e.Current.BoundingRectangle
-    if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
-      $best = $e
-      $bestTop = $r.Top
-    }}
-  }}
-  if ($null -eq $best) {{
-    $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    for ($i = 0; $i -lt $all.Count; $i++) {{
-      $e = $all[$i]
-      $nm = $e.Current.Name
-      if ($nm -and ($nm -like "Message*" -or $nm -like "*Ask*" -or $nm -like "*Type a message*")) {{
-        $r = $e.Current.BoundingRectangle
-        if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
-          $best = $e
-          $bestTop = $r.Top
-        }}
-      }}
-    }}
-  }}
-  if ($null -ne $best) {{
-    $matchedName = $best.Current.Name
-    $r = $best.Current.BoundingRectangle
-    $cx = [int]($r.Left + ($r.Width / 2.0))
-    $cy = [int]($r.Top + ($r.Height / 2.0))
-    [AzezWinFocus]::SetCursorPos($cx, $cy) | Out-Null
-    Start-Sleep -Milliseconds 60
-    [AzezWinFocus]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-    [AzezWinFocus]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    $clicked = $true
-    try {{ $best.SetFocus() }} catch {{}}
-    Start-Sleep -Milliseconds 150
-  }}
-}}
+if ($null -eq $el) {{ Write-Error "HWND not reachable"; exit 1 }}
 
 $hex = "{b64_msg}"
 $bytes = New-Object byte[] ($hex.Length / 2)
 for ($i = 0; $i -lt $bytes.Length; $i++) {{ $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }}
 $msg = [System.Text.Encoding]::UTF8.GetString($bytes)
-[System.Windows.Forms.Clipboard]::SetText($msg)
-Start-Sleep -Milliseconds 80
-[System.Windows.Forms.SendKeys]::SendWait("^a")
-Start-Sleep -Milliseconds 50
-[System.Windows.Forms.SendKeys]::SendWait("^v")
-if ({submit_ps}) {{
-  Start-Sleep -Milliseconds 150
-  [System.Windows.Forms.SendKeys]::SendWait("{{ENTER}}")
+
+# Locate the chat composer purely in the background (NO SetForegroundWindow, NO mouse move, NO clipboard)
+$editCond = New-Object System.Windows.Automation.PropertyCondition(
+  [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+  [System.Windows.Automation.ControlType]::Edit
+)
+$edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+$best = $null
+$bestTop = -99999.0
+for ($i = 0; $i -lt $edits.Count; $i++) {{
+  $e = $edits[$i]
+  $r = $e.Current.BoundingRectangle
+  if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
+    $best = $e
+    $bestTop = $r.Top
+  }}
 }}
-Write-Output "OK clicked=$clicked matched=$matchedName"
+if ($null -eq $best) {{
+  $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  for ($i = 0; $i -lt $all.Count; $i++) {{
+    $e = $all[$i]
+    $nm = $e.Current.Name
+    if ($nm -and ($nm -like "Message*" -or $nm -like "*Ask*" -or $nm -like "*Type a message*")) {{
+      $r = $e.Current.BoundingRectangle
+      if (-not $r.IsEmpty -and $r.Width -gt 40 -and $r.Height -gt 14 -and $r.Top -gt $bestTop) {{
+        $best = $e
+        $bestTop = $r.Top
+      }}
+    }}
+  }}
+}}
+
+if ($null -eq $best) {{ Write-Error "No composer element found"; exit 1 }}
+
+$pat = $null
+if (-not $best.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {{
+  Write-Error "Composer ($($best.Current.Name)) does not support background ValuePattern"
+  exit 1
+}}
+$pat.SetValue($msg)
+
+$invokedSend = $false
+if ({submit_ps}) {{
+  Start-Sleep -Milliseconds 120
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $btns = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  for ($i = $btns.Count - 1; $i -ge 0; $i--) {{
+    $b = $btns[$i]
+    $bn = $b.Current.Name
+    if ($bn -and ($bn -like "Send*" -or $bn -like "Submit*")) {{
+      $inv = $null
+      if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {{
+        $inv.Invoke()
+        $invokedSend = $true
+        break
+      }}
+    }}
+  }}
+}}
+Write-Output "OK background_uia=true matched=$($best.Current.Name) sent=$invokedSend"
 "#
     );
 
