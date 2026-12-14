@@ -308,6 +308,19 @@ fn send_hwnd_uia_prompt(raw_hwnd: isize, message: &str, submit: bool) -> Result<
     let script = format!(
         r#"
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class AzezBgInput {{
+  [StructLayout(LayoutKind.Sequential)] public struct POINT {{ public int X; public int Y; }}
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+  [DllImport("user32.dll")] public static extern IntPtr ChildWindowFromPointEx(IntPtr hwndParent, POINT pt, uint uFlags);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr childAfter, string cls, string win);
+}}
+"@
+
 $h = [IntPtr]({raw_hwnd})
 $el = [System.Windows.Automation.AutomationElement]::FromHandle($h)
 if ($null -eq $el) {{ Write-Error "HWND not reachable"; exit 1 }}
@@ -317,7 +330,7 @@ $bytes = New-Object byte[] ($hex.Length / 2)
 for ($i = 0; $i -lt $bytes.Length; $i++) {{ $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }}
 $msg = [System.Text.Encoding]::UTF8.GetString($bytes)
 
-# Locate the chat composer purely in the background (NO SetForegroundWindow, NO mouse move, NO clipboard)
+# Locate the composer element purely in the background (ZERO SetForegroundWindow, ZERO mouse move, ZERO clipboard)
 $editCond = New-Object System.Windows.Automation.PropertyCondition(
   [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
   [System.Windows.Automation.ControlType]::Edit
@@ -348,18 +361,67 @@ if ($null -eq $best) {{
   }}
 }}
 
-if ($null -eq $best) {{ Write-Error "No composer element found"; exit 1 }}
-
-$pat = $null
-if (-not $best.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {{
-  Write-Error "Composer ($($best.Current.Name)) does not support background ValuePattern"
-  exit 1
+$mode = "bg_postmsg"
+$matchedName = ""
+$usedValuePattern = $false
+if ($null -ne $best) {{
+  $matchedName = $best.Current.Name
+  $pat = $null
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat)) {{
+    try {{
+      $pat.SetValue($msg)
+      $usedValuePattern = $true
+      $mode = "bg_uia_valuepattern"
+    }} catch {{}}
+  }}
 }}
-$pat.SetValue($msg)
+
+# Tier 4: Pure background message-queue click + WM_CHAR + real scan-code WM_KEYDOWN(VK_RETURN)
+# Targets Chromium/Electron's Chrome_RenderWidgetHostHWND or native child HWND directly with ZERO focus steal!
+$target = $h
+$renderChild = [AzezBgInput]::FindWindowExW($h, [IntPtr]::Zero, "Chrome_RenderWidgetHostHWND", $null)
+if ($renderChild -ne [IntPtr]::Zero) {{
+  $target = $renderChild
+}} elseif ($null -ne $best) {{
+  $r = $best.Current.BoundingRectangle
+  $pt = New-Object AzezBgInput+POINT
+  $pt.X = [int]($r.Left + ($r.Width / 2.0))
+  $pt.Y = [int]($r.Top + ($r.Height / 2.0))
+  [AzezBgInput]::ScreenToClient($h, [ref]$pt) | Out-Null
+  $child = [AzezBgInput]::ChildWindowFromPointEx($h, $pt, 3)
+  if ($child -ne [IntPtr]::Zero) {{ $target = $child }}
+}}
+
+if (-not $usedValuePattern) {{
+  # Activate target window message queue silently without bringing it to foreground
+  [AzezBgInput]::PostMessageW($h, 0x0006, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+  [AzezBgInput]::PostMessageW($target, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+
+  # Post silent client-area click at the exact composer center (never moves real cursor!)
+  if ($null -ne $best) {{
+    $r = $best.Current.BoundingRectangle
+    $cpt = New-Object AzezBgInput+POINT
+    $cpt.X = [int]($r.Left + ($r.Width / 2.0))
+    $cpt.Y = [int]($r.Top + ($r.Height / 2.0))
+    [AzezBgInput]::ScreenToClient($target, [ref]$cpt) | Out-Null
+    $lpClick = [IntPtr]((([int]$cpt.Y -band 0xFFFF) -shl 16) -bor ([int]$cpt.X -band 0xFFFF))
+    [AzezBgInput]::PostMessageW($target, 0x0201, [IntPtr]1, $lpClick) | Out-Null
+    Start-Sleep -Milliseconds 30
+    [AzezBgInput]::PostMessageW($target, 0x0202, [IntPtr]::Zero, $lpClick) | Out-Null
+    Start-Sleep -Milliseconds 60
+  }}
+
+  foreach ($ch in $msg.ToCharArray()) {{
+    $code = [int]$ch
+    [AzezBgInput]::PostMessageW($target, 0x0102, [IntPtr]$code, [IntPtr]1) | Out-Null
+    Start-Sleep -Milliseconds 8
+  }}
+}}
 
 $invokedSend = $false
 if ({submit_ps}) {{
-  Start-Sleep -Milliseconds 120
+  Start-Sleep -Milliseconds 100
+  # Try UIA InvokePattern on Send button first (100% silent)
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
@@ -377,8 +439,16 @@ if ({submit_ps}) {{
       }}
     }}
   }}
+  if (-not $invokedSend) {{
+    # Real scan-code VK_RETURN (0x1C) so Chromium/Electron accepts background Enter
+    $lpDown = [IntPtr]((0x1C -shl 16) -bor 1)
+    $lpUp   = [IntPtr](-1071906815)
+    [AzezBgInput]::PostMessageW($target, 0x0100, [IntPtr]0x0D, $lpDown) | Out-Null
+    Start-Sleep -Milliseconds 30
+    [AzezBgInput]::PostMessageW($target, 0x0101, [IntPtr]0x0D, $lpUp) | Out-Null
+  }}
 }}
-Write-Output "OK background_uia=true matched=$($best.Current.Name) sent=$invokedSend"
+Write-Output "OK mode=$mode target_hwnd=$target matched=$matchedName sent_btn=$invokedSend"
 "#
     );
 
