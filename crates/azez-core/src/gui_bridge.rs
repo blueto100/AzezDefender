@@ -168,7 +168,13 @@ fn read_hwnd_uia_text(raw_hwnd: isize) -> Option<String> {
         "Add-Type -AssemblyName WindowsBase,UIAutomationClient,UIAutomationTypes; \
          $el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]({raw_hwnd})); \
          if ($null -eq $el) {{ exit 0 }}; \
-         $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); \
+         $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+# Electron/Chromium lazily initializes its renderer accessibility tree on the first UIA query;
+# if only the outer chrome frame was returned, wait briefly and re-query once.
+if ($all.Count -lt 15) {{
+  Start-Sleep -Milliseconds 400
+  $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+}}; \
          $out = New-Object System.Collections.Generic.List[string]; \
          for ($i = 0; $i -lt $all.Count -and $out.Count -lt 250; $i++) {{ \
            $n = $all[$i].Current.Name; \
@@ -345,6 +351,12 @@ function Get-ValidRect($node) {{
 }}
 
 $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+# Electron/Chromium lazily initializes its renderer accessibility tree on the first UIA query;
+# if only the outer chrome frame was returned, wait briefly and re-query once.
+if ($all.Count -lt 15) {{
+  Start-Sleep -Milliseconds 400
+  $all = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+}}
 $best = $null
 $bestRect = $null
 $bestScore = -999999.0
@@ -422,22 +434,46 @@ if (-not $usedValuePattern) {{
 
 $invokedSend = $false
 if ({submit_ps}) {{
-  Start-Sleep -Milliseconds 120
+  # Nudge React/Electron input state if SetValue didn't immediately reveal the Send button
+  Start-Sleep -Milliseconds 200
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
   )
-  $btns = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-  for ($i = $btns.Count - 1; $i -ge 0; $i--) {{
-    $b = $btns[$i]
-    $bn = $b.Current.Name
-    if ($bn -and ($bn -like "Send*" -or $bn -like "Submit*")) {{
-      $inv = $null
-      if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {{
-        $inv.Invoke()
-        $invokedSend = $true
-        break
+  for ($attempt = 0; $attempt -lt 2 -and -not $invokedSend; $attempt++) {{
+    $btns = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+    for ($i = $btns.Count - 1; $i -ge 0; $i--) {{
+      $b = $btns[$i]
+      $bn = $b.Current.Name
+      if ($bn -and ($bn -like "Send*" -or $bn -like "Submit*")) {{
+        $inv = $null
+        if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {{
+          $inv.Invoke()
+          $invokedSend = $true
+          break
+        }}
       }}
+    }}
+    if (-not $invokedSend -and $attempt -eq 0) {{
+      # Trigger a silent background space+backspace+Enter on Chrome_RenderWidgetHostHWND to wake React onChange
+      [AzezBgInput]::PostMessageW($h, 0x0006, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+      [AzezBgInput]::PostMessageW($target, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+      if (-not $bestRect -or $null -ne $bestRect) {{
+        if ($null -ne $bestRect) {{
+          $cpt = New-Object AzezBgInput+POINT
+          $cpt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
+          $cpt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
+          [AzezBgInput]::ScreenToClient($target, [ref]$cpt) | Out-Null
+          $lpClick = [IntPtr]((([int]$cpt.Y -band 0xFFFF) -shl 16) -bor ([int]$cpt.X -band 0xFFFF))
+          [AzezBgInput]::PostMessageW($target, 0x0201, [IntPtr]1, $lpClick) | Out-Null
+          [AzezBgInput]::PostMessageW($target, 0x0202, [IntPtr]::Zero, $lpClick) | Out-Null
+        }}
+      }}
+      [AzezBgInput]::PostMessageW($target, 0x0102, [IntPtr]0x20, [IntPtr]1) | Out-Null
+      Start-Sleep -Milliseconds 40
+      [AzezBgInput]::PostMessageW($target, 0x0100, [IntPtr]0x08, [IntPtr]((0x0E -shl 16) -bor 1)) | Out-Null
+      [AzezBgInput]::PostMessageW($target, 0x0101, [IntPtr]0x08, [IntPtr](-1072824319)) | Out-Null
+      Start-Sleep -Milliseconds 180
     }}
   }}
   if (-not $invokedSend) {{
