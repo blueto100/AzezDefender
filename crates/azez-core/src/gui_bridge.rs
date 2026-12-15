@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::process::CommandExt;
 use std::time::Duration;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
@@ -183,7 +186,15 @@ if ($all.Count -lt 15) {{
          $out -join \"`n\""
     );
     let out = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
     if !out.status.success() {
@@ -455,20 +466,8 @@ if ({submit_ps}) {{
       }}
     }}
     if (-not $invokedSend -and $attempt -eq 0) {{
-      # Trigger a silent background space+backspace+Enter on Chrome_RenderWidgetHostHWND to wake React onChange
-      [AzezBgInput]::PostMessageW($h, 0x0006, [IntPtr]1, [IntPtr]::Zero) | Out-Null
-      [AzezBgInput]::PostMessageW($target, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-      if (-not $bestRect -or $null -ne $bestRect) {{
-        if ($null -ne $bestRect) {{
-          $cpt = New-Object AzezBgInput+POINT
-          $cpt.X = [int]($bestRect.Left + ($bestRect.Width / 2.0))
-          $cpt.Y = [int]($bestRect.Top + ($bestRect.Height / 2.0))
-          [AzezBgInput]::ScreenToClient($target, [ref]$cpt) | Out-Null
-          $lpClick = [IntPtr]((([int]$cpt.Y -band 0xFFFF) -shl 16) -bor ([int]$cpt.X -band 0xFFFF))
-          [AzezBgInput]::PostMessageW($target, 0x0201, [IntPtr]1, $lpClick) | Out-Null
-          [AzezBgInput]::PostMessageW($target, 0x0202, [IntPtr]::Zero, $lpClick) | Out-Null
-        }}
-      }}
+      # Trigger a silent background space+backspace on Chrome_RenderWidgetHostHWND without WM_ACTIVATE
+      # so the window stays behind your active app while waking React onChange.
       [AzezBgInput]::PostMessageW($target, 0x0102, [IntPtr]0x20, [IntPtr]1) | Out-Null
       Start-Sleep -Milliseconds 40
       [AzezBgInput]::PostMessageW($target, 0x0100, [IntPtr]0x08, [IntPtr]((0x0E -shl 16) -bor 1)) | Out-Null
@@ -494,9 +493,12 @@ Write-Output "OK mode=$mode target_hwnd=$target matched=$matchedName click=$clic
             "-NoProfile",
             "-STA",
             "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
             "-EncodedCommand",
             &encoded,
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     let stdout_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() && stdout_str.contains("OK") {
