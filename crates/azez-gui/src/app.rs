@@ -89,7 +89,7 @@ struct TrackedInstance {
     strict_egress: bool,
     verified_egress: Option<String>,
     target_rect: Option<WindowRect>,
-    rect_applied: bool,
+    rect_applied: Arc<AtomicBool>,
     last_rect: Option<WindowRect>,
     cpu_history: VecDeque<[f64; 2]>,
     ram_history: VecDeque<[f64; 2]>,
@@ -146,7 +146,7 @@ impl TrackedInstance {
             strict_egress,
             verified_egress: None,
             target_rect: saved_rect,
-            rect_applied: false,
+            rect_applied: Arc::new(AtomicBool::new(saved_rect.is_none())),
             last_rect: saved_rect,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             ram_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -167,14 +167,14 @@ impl TrackedInstance {
             pids.push(tel.root_pid);
         }
         if let Some((hwnd, _)) = find_window_for_pids(&pids) {
-            if !self.rect_applied {
+            if !self.rect_applied.load(Ordering::Relaxed) {
                 if let Some(r) = self.target_rect {
                     if set_window_rect(hwnd, r) {
-                        self.rect_applied = true;
+                        self.rect_applied.store(true, Ordering::Relaxed);
                         self.last_rect = Some(r);
                     }
                 } else {
-                    self.rect_applied = true;
+                    self.rect_applied.store(true, Ordering::Relaxed);
                 }
             } else if let Some(cur) = get_window_rect(hwnd) {
                 if self.last_rect != Some(cur) {
@@ -964,6 +964,26 @@ impl AzezApp {
                     );
                     if outcome.target_rect.is_some() {
                         tracked.target_rect = outcome.target_rect;
+                        tracked.rect_applied.store(false, Ordering::Relaxed);
+                    }
+                    // Fast 15ms placement watcher so windows snap to their saved screen position
+                    // the millisecond they appear (eliminating the 250ms UI-tick launch stutter).
+                    if let Some(rect) = tracked.target_rect {
+                        let applied_flag = Arc::clone(&tracked.rect_applied);
+                        let root_pid = tracked.last_tel.root_pid;
+                        std::thread::spawn(move || {
+                            let deadline = Instant::now() + std::time::Duration::from_secs(8);
+                            while Instant::now() < deadline && !applied_flag.load(Ordering::Relaxed)
+                            {
+                                if let Some((hwnd, _)) = find_window_for_pids(&[root_pid]) {
+                                    if set_window_rect(hwnd, rect) {
+                                        applied_flag.store(true, Ordering::Relaxed);
+                                        break;
+                                    }
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(15));
+                            }
+                        });
                     }
                     self.instances.push(tracked);
                     self.selected_instance_id = Some(id);
