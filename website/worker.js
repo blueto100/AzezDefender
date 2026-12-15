@@ -36,7 +36,13 @@ export default {
       return Response.redirect("https://github.com/blueto100/AzezDefender", 302);
     }
 
-    // Serve static assets (`website/index.html`, etc.)
+    // Serve dedicated AzezCloner page on clone.azezify.com
+    if (url.hostname === "clone.azezify.com" && path === "/") {
+      const cloneUrl = new URL("/clone.html", url.origin);
+      return env.ASSETS.fetch(new Request(cloneUrl, request));
+    }
+
+    // Serve static assets (`website/public/index.html`, `clone.html`, etc.)
     return env.ASSETS.fetch(request);
   },
 };

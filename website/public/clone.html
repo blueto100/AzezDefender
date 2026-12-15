@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html class="light" lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <title>Azez Cloner (azez clone ui) | Azezify</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230B0F17'/%3E%3Cpath d='M50 14L86 86H68L50 48L32 86H14L50 14Z' fill='%23F8FAFC'/%3E%3Cpath d='M50 48L59 68H41L50 48Z' fill='%23E31B23'/%3E%3C/svg%3E" />
+  <meta name="description" content="Azez Cloner — Run multiple accounts, separate save files, and different IP addresses on the same Windows application simultaneously with zero VMs." />
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#b90014",
+            "primary-container": "#e31b23",
+            "on-primary": "#ffffff",
+            "on-primary-container": "#fff9f8",
+            "secondary": "#5d5f5f",
+            "surface": "#fff8f7",
+            "background": "#fff8f7",
+            "on-background": "#291715",
+            "on-surface": "#291715"
+          },
+          spacing: {
+            "margin-desktop": "64px",
+            "gutter": "24px",
+            "margin-mobile": "20px",
+            "base": "8px"
+          },
+          fontFamily: {
+            "display": ["Montserrat", "sans-serif"],
+            "sans": ["Montserrat", "sans-serif"],
+            "mono": ["JetBrains Mono", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      overflow-x: hidden;
+    }
+    body {
+      background-color: #fff8f7;
+      background-image: radial-gradient(#F2F2F2 1px, transparent 1px);
+      background-size: 32px 32px;
+      font-family: 'Montserrat', sans-serif;
+    }
+    .hard-shadow {
+      box-shadow: 4px 4px 0px 0px rgba(0, 0, 0, 0.12);
+    }
+    .hard-shadow-hover {
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .hard-shadow-hover:hover {
+      box-shadow: 8px 8px 0px 0px rgba(0, 0, 0, 0.16);
+      transform: translate(-2px, -2px);
+    }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+</head>
+<body class="text-on-background" id="top">
+  <!-- TopNavBar -->
+  <header class="w-full top-0 sticky z-50 bg-background border-b border-on-surface">
+    <div class="max-w-[1280px] mx-auto flex justify-between items-center gap-2 px-margin-mobile md:px-margin-desktop py-base">
+      <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+        <a href="https://azezify.com" class="flex items-center gap-2 sm:gap-3 shrink-0">
+          <svg class="h-7 w-7 sm:h-8 sm:w-8 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M50 10L90 90H70L50 45L30 90H10L50 10Z" fill="currentColor" />
+            <path d="M50 45L60 68H40L50 45Z" fill="#e31b23" />
+          </svg>
+          <span class="font-display font-bold text-lg sm:text-xl text-primary uppercase tracking-tighter">azezify</span>
+        </a>
+        <span class="text-on-surface opacity-30 font-mono">/</span>
+        <span class="font-mono text-xs sm:text-sm font-bold uppercase tracking-wider text-black truncate">cloner</span>
+      </div>
+      <nav class="hidden md:flex gap-8 items-center">
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="https://azezify.com">Azezify</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#use-cases">Use Cases</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="#how-to">Clone UI Guide</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="https://defender.azezify.com">Full Defender</a>
+        <a class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary transition-colors" href="/github" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <div class="flex items-center gap-2 shrink-0">
+        <a href="/download" class="bg-primary-container text-on-primary-container font-bold text-[11px] sm:text-xs md:text-sm uppercase tracking-wider px-3 py-2 sm:px-5 sm:py-3 hover:bg-black transition-colors whitespace-nowrap">
+          Download
+        </a>
+        <button onclick="document.getElementById('mobile-nav').classList.toggle('hidden')" aria-label="Toggle Menu" class="md:hidden p-2 border border-black bg-white text-black cursor-pointer flex items-center justify-center">
+          <span class="material-symbols-outlined text-[20px]">menu</span>
+        </button>
+      </div>
+    </div>
+    <nav id="mobile-nav" class="hidden md:hidden border-t border-black bg-white px-margin-mobile py-4 flex flex-col gap-3">
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="https://azezify.com">Azezify Home</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="#use-cases">Use Cases</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="#how-to">Clone UI Guide</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="https://defender.azezify.com">Full AzezDefender</a>
+      <a onclick="document.getElementById('mobile-nav').classList.add('hidden')" class="font-bold text-sm uppercase tracking-wider text-on-background hover:text-primary py-1" href="/github" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop pt-12 sm:pt-20 pb-16 sm:pb-20 flex flex-col items-center text-center">
+      <div class="inline-block bg-primary text-white font-bold text-[10px] sm:text-xs px-3 sm:px-4 py-1.5 mb-6 sm:mb-8 tracking-widest uppercase">
+        Zero VMs · Separate Accounts · Separate Saves · Separate IPs
+      </div>
+      <h1 class="font-display font-extrabold text-3xl sm:text-4xl md:text-6xl max-w-4xl mb-5 sm:mb-6 leading-tight tracking-tight uppercase break-words">
+        Azez <span class="text-primary-container">Cloner</span>
+      </h1>
+      <p class="text-sm sm:text-base md:text-lg text-secondary max-w-2xl mb-8 sm:mb-10 leading-relaxed">
+        Open multiple copies of the exact same Windows app or game side-by-side — each with its own account login, its own save files, its own IP address, and its own colored window border.
+      </p>
+
+      <!-- Launch Command Card (Cloner UI Only) -->
+      <div class="w-full max-w-2xl bg-white border border-black hard-shadow text-left mb-6 sm:mb-8">
+        <div class="flex border-b border-black bg-[#F2F2F2]">
+          <button id="tab-launch" onclick="setTab('launch')" class="flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer">
+            Open Cloner UI
+          </button>
+          <button id="tab-install" onclick="setTab('install')" class="flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer">
+            1-Line Install
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-3 p-3.5 sm:p-5 bg-white">
+          <code id="install-cmd" class="font-mono text-xs sm:text-sm md:text-base font-semibold text-black overflow-x-auto whitespace-nowrap min-w-0 flex-1">azez clone ui</code>
+          <button id="copy-btn" onclick="copyCmd()" class="bg-black text-white px-3.5 sm:px-4 py-2 font-bold text-xs uppercase tracking-widest hover:bg-primary-container transition-colors shrink-0 cursor-pointer">
+            Copy
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary CTAs -->
+      <div class="flex flex-col sm:flex-row flex-wrap justify-center gap-3 sm:gap-4 w-full sm:w-auto">
+        <a href="/download" class="bg-black text-white px-6 sm:px-8 py-3.5 sm:py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hover:bg-primary-container transition-colors inline-flex items-center justify-center gap-2 w-full sm:w-auto">
+          <span class="material-symbols-outlined text-[18px]">download</span>
+          Download Azez Cloner (Win 10/11)
+        </a>
+        <a href="#how-to" class="bg-white text-black border border-black px-6 py-3.5 sm:py-4 font-bold text-xs md:text-sm uppercase tracking-widest hard-shadow hard-shadow-hover inline-flex items-center justify-center gap-2 w-full sm:w-auto">
+          Read Clone UI Guide
+          <span class="material-symbols-outlined text-[16px]">arrow_downward</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- Use Cases Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 sm:py-24 border-t border-on-surface" id="use-cases">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-3 mb-10 sm:mb-14">
+        <div>
+          <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">Built For Multi-Instance Workflows</h2>
+          <p class="text-sm md:text-base text-secondary">Every cloned window runs natively on Windows 10 &amp; 11 Home or Pro with zero VM lag.</p>
+        </div>
+        <div class="hidden md:block h-[1px] flex-grow mx-12 bg-on-surface opacity-20"></div>
+        <div class="font-bold text-sm text-primary font-mono">USE CASES</div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter">
+        <div class="bg-white border border-black p-7 sm:p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">01 · Gaming &amp; Local Apps</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Multiple Save Files Side-by-Side</h3>
+          <p class="text-sm text-secondary leading-relaxed">Each cloned profile gets its own isolated <code class="font-mono text-xs bg-[#F2F2F2] px-1">%APPDATA%</code> and <code class="font-mono text-xs bg-[#F2F2F2] px-1">%USERPROFILE%</code> vault. Run two copies of a game or desktop app at the exact same time with completely separate save files, mods, and settings — without risking your main save.</p>
+        </div>
+
+        <div class="bg-white border border-black p-7 sm:p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">02 · Blind Multi-Account Isolation</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Multiple Accounts on the Same App</h3>
+          <p class="text-sm text-secondary leading-relaxed">Stay logged into multiple accounts simultaneously on Discord, browsers, Electron apps, Freebuff, Slack, or dev tools. Windows kernel namespace isolation hides each copy's single-instance lock from the others, gives every window its own separate taskbar icon, and frames titles with <code class="font-mono text-xs bg-[#F2F2F2] px-1">| App |</code> + colored borders.</p>
+        </div>
+
+        <div class="bg-white border border-black p-7 sm:p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">03 · Per-Instance Network Egress</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">Different IP Addresses Per Instance</h3>
+          <p class="text-sm text-secondary leading-relaxed">Route each cloned instance through its own SOCKS5/HTTP proxy or regional pool (including multiple distinct IPs within the same region, like Texas), isolate device hostname/timezone telemetry, enable the strict kill-switch to prevent IP leaks, and click <strong>Verify Egress IP</strong> on any card to confirm its live IP.</p>
+        </div>
+
+        <div class="bg-white border border-black p-7 sm:p-8 hard-shadow hard-shadow-hover flex flex-col">
+          <span class="font-mono text-xs font-bold text-primary uppercase mb-3">04 · Groups, Screen Memory &amp; Resource Split</span>
+          <h3 class="font-display font-bold text-lg uppercase mb-3">1-Click Launch Groups &amp; Auto-Balance</h3>
+          <p class="text-sm text-secondary leading-relaxed">Arrange 2, 4, or more cloned windows where you want them on your screen, save them as a <strong>Group</strong>, and click <strong>Launch Group</strong> anytime. Azez Cloner opens all profiles together, snaps every window straight back to its saved screen coordinates, and automatically splits leftover CPU/RAM/GPU while reserving capacity for your main PC.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step-by-Step Clone UI Guide -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 sm:py-24 border-t border-on-surface" id="how-to">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-3 mb-10 sm:mb-14">
+        <div>
+          <h2 class="font-display font-bold text-2xl md:text-3xl uppercase mb-3">How to Use Azez Clone UI</h2>
+          <p class="text-sm md:text-base text-secondary">No complex CLI flags needed — launch the dedicated Cloner window in one command.</p>
+        </div>
+        <div class="hidden md:block h-[1px] flex-grow mx-12 bg-on-surface opacity-20"></div>
+        <div class="font-bold text-sm text-primary font-mono">4 STEPS</div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div class="bg-white border border-black p-6 hard-shadow">
+          <div class="font-mono text-xs font-bold text-primary uppercase mb-2">Step 1</div>
+          <h3 class="font-display font-bold text-base uppercase mb-2">Install &amp; Open Clone UI</h3>
+          <p class="text-xs text-secondary leading-relaxed">Run <code class="font-mono bg-[#F2F2F2] px-1">irm https://clone.azezify.com/install.ps1 | iex</code> once in PowerShell, then launch the Cloner-only window anytime with <code class="font-mono bg-[#F2F2F2] px-1">azez clone ui</code>.</p>
+        </div>
+
+        <div class="bg-white border border-black p-6 hard-shadow">
+          <div class="font-mono text-xs font-bold text-primary uppercase mb-2">Step 2</div>
+          <h3 class="font-display font-bold text-base uppercase mb-2">Pick App &amp; Profile Name</h3>
+          <p class="text-xs text-secondary leading-relaxed">Select any installed app or game from the dropdown (or browse any <code class="font-mono bg-[#F2F2F2] px-1">.exe</code>), name your profile (e.g. <code class="font-mono bg-[#F2F2F2] px-1">Account 1</code> or <code class="font-mono bg-[#F2F2F2] px-1">Save 2</code>), and pick a colored window border.</p>
+        </div>
+
+        <div class="bg-white border border-black p-6 hard-shadow">
+          <div class="font-mono text-xs font-bold text-primary uppercase mb-2">Step 3</div>
+          <h3 class="font-display font-bold text-base uppercase mb-2">Set Folder &amp; IP Options</h3>
+          <p class="text-xs text-secondary leading-relaxed">Check <strong>Restrict instance access to one folder</strong> for strict single-folder privacy (or share one folder blindly between 2 clones), and optionally assign a unique proxy / regional IP under Advanced.</p>
+        </div>
+
+        <div class="bg-white border border-black p-6 hard-shadow">
+          <div class="font-mono text-xs font-bold text-primary uppercase mb-2">Step 4</div>
+          <h3 class="font-display font-bold text-base uppercase mb-2">Launch or Save as Group</h3>
+          <p class="text-xs text-secondary leading-relaxed">Click <strong>Launch Instance</strong> (or create a Desktop shortcut). Once your windows are arranged on screen, click <strong>Save Open Windows as Group</strong> so <strong>Launch Group</strong> opens &amp; auto-balances them all in 1 click.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Project Stats Section -->
+    <section class="max-w-[1280px] mx-auto px-margin-mobile md:px-margin-desktop py-16 border-t border-on-surface" id="stats">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
+        <div>
+          <h2 class="font-display font-bold text-xl md:text-2xl uppercase mb-1">Live Project Telemetry</h2>
+          <p class="text-xs md:text-sm text-secondary">Real-time GitHub stats for Azez Cloner / AzezDefender (auto-refreshes every 60s).</p>
+        </div>
+        <div class="flex items-center gap-3 font-mono text-xs">
+          <span id="stats-updated" class="text-secondary">Loading...</span>
+          <button onclick="loadLiveStats()" class="px-3 py-1.5 bg-white border border-black font-bold uppercase hover:bg-black hover:text-white transition-colors cursor-pointer">Refresh</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <a href="https://github.com/blueto100/AzezDefender/stargazers" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">GitHub Stars</div>
+          <div id="stat-stars" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/releases" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Binary Downloads</div>
+          <div id="stat-downloads" class="font-display font-bold text-2xl md:text-3xl text-primary">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/forks" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Forks / Issues</div>
+          <div id="stat-forks" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+        <a href="https://github.com/blueto100/AzezDefender/releases/latest" target="_blank" rel="noopener" class="bg-white border border-black p-5 hard-shadow hard-shadow-hover block">
+          <div class="font-mono text-[10px] uppercase tracking-wider text-secondary mb-2">Latest Release</div>
+          <div id="stat-version" class="font-display font-bold text-2xl md:text-3xl text-black">—</div>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="w-full border-t border-on-surface bg-background">
+    <div class="max-w-[1280px] mx-auto flex flex-col md:flex-row justify-between items-center px-margin-mobile md:px-margin-desktop py-12 gap-8">
+      <div class="flex flex-col gap-3 items-center md:items-start">
+        <div class="flex items-center gap-2">
+          <svg class="h-6 w-6 text-black" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M50 10L90 90H70L50 45L30 90H10L50 10Z" fill="currentColor" />
+            <path d="M50 45L60 68H40L50 45Z" fill="#e31b23" />
+          </svg>
+          <span class="font-bold text-sm text-on-background">Azez Cloner · Azezify</span>
+        </div>
+        <p class="text-xs text-secondary">Created by Omar Kamal (<a href="https://github.com/blueto100" class="text-primary font-semibold hover:underline">@blueto100</a>) · Powered by <a href="https://defender.azezify.com" class="text-primary font-semibold hover:underline">AzezDefender</a></p>
+      </div>
+      <nav class="flex flex-wrap justify-center gap-6 sm:gap-8 text-xs font-medium items-center">
+        <a class="text-secondary hover:text-primary transition-colors" href="https://azezify.com">azezify.com</a>
+        <a class="text-secondary hover:text-primary transition-colors" href="https://defender.azezify.com">AzezDefender</a>
+        <a class="text-secondary hover:text-primary transition-colors" href="/github">GitHub</a>
+        <a class="text-secondary hover:text-primary transition-colors font-mono" href="mailto:omarkafeelkamal@gmail.com">omarkafeelkamal@gmail.com</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    const CMDS = {
+      launch: "azez clone ui",
+      install: "irm https://clone.azezify.com/install.ps1 | iex"
+    };
+    function setTab(key) {
+      document.getElementById("install-cmd").textContent = CMDS[key];
+      const l = document.getElementById("tab-launch");
+      const i = document.getElementById("tab-install");
+      if (key === "launch") {
+        l.className = "flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider bg-white text-primary border-r border-black cursor-pointer";
+        i.className = "flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider text-secondary hover:text-black cursor-pointer";
+      } else {
+        l.className = "flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider text-secondary hover:text-black border-r border-black cursor-pointer";
+        i.className = "flex-1 py-2.5 sm:py-3 px-2 sm:px-4 font-bold text-[11px] sm:text-xs uppercase tracking-wider bg-white text-primary cursor-pointer";
+      }
+      document.getElementById("copy-btn").textContent = "Copy";
+    }
+    function copyCmd() {
+      const txt = document.getElementById("install-cmd").textContent;
+      navigator.clipboard.writeText(txt).then(() => {
+        const b = document.getElementById("copy-btn");
+        b.textContent = "Copied!";
+        setTimeout(() => (b.textContent = "Copy"), 1800);
+      });
+    }
+    async function loadLiveStats() {
+      const updatedEl = document.getElementById("stats-updated");
+      updatedEl.textContent = "Syncing...";
+      const fmt = (n) => (typeof n === "number" ? n.toLocaleString() : "—");
+      const [repoRes, relRes] = await Promise.allSettled([
+        fetch("https://api.github.com/repos/blueto100/AzezDefender").then((r) => r.json()),
+        fetch("https://api.github.com/repos/blueto100/AzezDefender/releases?per_page=30").then((r) => r.json())
+      ]);
+      if (repoRes.status === "fulfilled" && repoRes.value && typeof repoRes.value.stargazers_count === "number") {
+        document.getElementById("stat-stars").textContent = fmt(repoRes.value.stargazers_count);
+        document.getElementById("stat-forks").textContent = `${fmt(repoRes.value.forks_count)} / ${fmt(repoRes.value.open_issues_count)}`;
+      }
+      if (relRes.status === "fulfilled" && Array.isArray(relRes.value)) {
+        let totalDl = 0;
+        for (const rel of relRes.value) {
+          for (const a of rel.assets || []) {
+            if (a.name && (a.name.endsWith(".zip") || a.name.endsWith(".exe"))) {
+              totalDl += a.download_count || 0;
+            }
+          }
+        }
+        document.getElementById("stat-downloads").textContent = fmt(totalDl);
+        if (relRes.value[0] && relRes.value[0].tag_name) {
+          document.getElementById("stat-version").textContent = relRes.value[0].tag_name;
+        }
+      }
+      updatedEl.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    loadLiveStats();
+    setInterval(loadLiveStats, 60000);
+  </script>
+</body>
+</html>
