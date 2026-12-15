@@ -38,7 +38,7 @@ export default {
 
     // Serve dedicated AzezCloner page on clone.azezify.com
     if (url.hostname === "clone.azezify.com" && path === "/") {
-      const cloneUrl = new URL("/clone.html", url.origin);
+      const cloneUrl = new URL("/clone", url.origin);
       return env.ASSETS.fetch(new Request(cloneUrl, request));
     }
 
