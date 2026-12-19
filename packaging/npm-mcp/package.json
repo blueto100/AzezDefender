@@ -1,6 +1,6 @@
 {
   "name": "azez-defender-mcp",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "MCP stdio launcher for AzezDefender — native Windows AppContainer sandbox & 20-slot Git worktree AI worker swarm.",
   "mcpName": "io.github.blueto100/azez-defender",
   "license": "MIT OR Apache-2.0",
