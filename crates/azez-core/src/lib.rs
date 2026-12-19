@@ -9,6 +9,7 @@ pub mod app_indexer;
 pub mod appcontainer;
 pub mod audit;
 pub mod box_session;
+pub mod browser_guard;
 pub mod clone;
 pub mod config;
 pub mod cow;

@@ -191,6 +191,12 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
         && !args.iter().any(|a| a.starts_with("--user-data-dir"))
     {
         args.push(format!("--user-data-dir={}", user_data_dir.display()));
+        if !args.iter().any(|a| a == "--no-first-run") {
+            args.push("--no-first-run".to_string());
+        }
+        if !args.iter().any(|a| a == "--no-default-browser-check") {
+            args.push("--no-default-browser-check".to_string());
+        }
     }
 
     // Apply per-instance Device Persona (unique virtual hostname, username, LAA MAC,

@@ -205,6 +205,11 @@ impl SandboxJob {
         }
     }
 
+    /// Returns the raw Win32 Job Object handle for IOCP attachment (`BrowserIsolationGuard`).
+    pub(crate) fn raw_handle(&self) -> HANDLE {
+        self.handle
+    }
+
     /// Queries real-time CPU time, disk I/O, active child PIDs, and working-set RAM across the Job.
     pub fn query_telemetry(&self) -> JobTelemetry {
         let mut t = JobTelemetry {

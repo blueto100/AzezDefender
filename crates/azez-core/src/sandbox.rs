@@ -5,6 +5,7 @@ use crate::appcontainer::{
     create_internet_client_capability_sid, derive_device_capability_sid, AppContainerProfile,
 };
 use crate::audit::{AuditEventKind, AuditLog, WorkspaceAuditWatcher};
+use crate::browser_guard::{install_browser_shims, BrowserIsolationGuard};
 use crate::clone::is_chromium_or_electron_app;
 use crate::config::{SandboxConfig, TargetScope};
 use crate::cow::{CowDiff, CowStage, MergeSummary};
@@ -93,6 +94,8 @@ pub struct SandboxSession {
     process_handle: HANDLE,
     appcontainer: Option<AppContainerProfile>,
     sid_label: String,
+    // Must drop BEFORE `job` so the IOCP watcher thread exits before the Job handle closes.
+    _browser_guard: Option<BrowserIsolationGuard>,
     job: Arc<Mutex<SandboxJob>>,
     dacl_guard: DaclGuard,
     firewall_guard: FirewallGuard,
@@ -332,8 +335,20 @@ impl SandboxSession {
         // 8. Live workspace filesystem audit watcher
         let audit_watcher = WorkspaceAuditWatcher::start(effective_scope.path(), audit.clone());
 
-        // 9. Build sanitized environment block & spawn suspended AppContainer process
-        let env_map = vfs.build_sanitized_env(&config.extra_env);
+        // 9. Build sanitized environment block (with per-instance isolated `BROWSER` shim)
+        // & spawn suspended AppContainer / isolated process
+        let mut merged_extra_env = config.extra_env.clone();
+        let proxy_for_browser = merged_extra_env
+            .get("ALL_PROXY")
+            .or_else(|| merged_extra_env.get("HTTPS_PROXY"))
+            .or_else(|| merged_extra_env.get("HTTP_PROXY"))
+            .cloned();
+        install_browser_shims(
+            &vfs.root,
+            proxy_for_browser.as_deref(),
+            &mut merged_extra_env,
+        );
+        let env_map = vfs.build_sanitized_env(&merged_extra_env);
         let env_block = EphemeralVfs::encode_win32_env_block(&env_map);
 
         // Audit #2: Automatically inject `--user-data-dir` for known Chromium/Electron/singleton
@@ -397,8 +412,8 @@ impl SandboxSession {
         }
         let (process_handle, thread_handle, root_pid) = spawn_res?;
 
-        // 10. Assign suspended process to Job Object, then resume execution!
-        {
+        // 10. Assign suspended process to Job Object, arm Browser Isolation Guard, then resume!
+        let browser_guard = {
             let j = job
                 .lock()
                 .map_err(|_| AzezError::JobObject("Job mutex poisoned".to_string()))?;
@@ -410,7 +425,22 @@ impl SandboxSession {
                 }
                 return Err(err);
             }
-        }
+            // Attach real-time Job Object IOCP watcher BEFORE resuming the child process
+            // so any `ShellExecuteW` / OAuth browser spawn is intercepted before it can
+            // reach the host's signed-in Chrome profile.
+            match BrowserIsolationGuard::attach(
+                j.raw_handle(),
+                vfs.root.clone(),
+                env_map.clone(),
+                audit.clone(),
+            ) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    warn!(%err, "BrowserIsolationGuard could not attach to Job Object");
+                    None
+                }
+            }
+        };
 
         unsafe {
             ResumeThread(thread_handle);
@@ -441,6 +471,7 @@ impl SandboxSession {
             process_handle,
             appcontainer,
             sid_label,
+            _browser_guard: browser_guard,
             job,
             dacl_guard,
             firewall_guard,

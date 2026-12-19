@@ -1981,6 +1981,9 @@ impl AzezApp {
                 ui.add_space(6.0);
                 let mut group_to_launch: Option<InstanceGroup> = None;
                 let mut group_to_delete: Option<String> = None;
+                let mut group_to_add_open: Option<String> = None;
+                let mut member_to_remove: Option<(String, String)> = None;
+                let open_count = self.instances.len();
 
                 for grp in &self.saved_groups {
                     egui::Frame::new()
@@ -2010,6 +2013,24 @@ impl AzezApp {
                                             group_to_delete = Some(grp.name.clone());
                                         }
                                         if ui
+                                            .add_enabled(
+                                                open_count > 0,
+                                                egui::Button::new(
+                                                    RichText::new("+ Add Open")
+                                                        .size(11.0)
+                                                        .color(Color32::BLACK)
+                                                        .strong(),
+                                                )
+                                                .fill(cyan()),
+                                            )
+                                            .on_hover_text(
+                                                "Add any currently open windows into this group & update their saved screen positions",
+                                            )
+                                            .clicked()
+                                        {
+                                            group_to_add_open = Some(grp.name.clone());
+                                        }
+                                        if ui
                                             .add(
                                                 egui::Button::new(
                                                     RichText::new("Launch Group")
@@ -2033,12 +2054,23 @@ impl AzezApp {
                                         .saved_rect
                                         .map(|r| format!(" ({},{} {}x{})", r.x, r.y, r.width, r.height))
                                         .unwrap_or_default();
-                                    status_pill(
-                                        ui,
-                                        &format!("@{} · {}{}", m.instance_name, m.border_color.label(), pos_txt),
-                                        border_to_color32(m.border_color),
-                                        bg_card_hover(),
-                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                        status_pill(
+                                            ui,
+                                            &format!("@{} · {}{}", m.instance_name, m.border_color.label(), pos_txt),
+                                            border_to_color32(m.border_color),
+                                            bg_card_hover(),
+                                        );
+                                        if ui
+                                            .small_button(RichText::new("x").size(10.0).color(text_muted()))
+                                            .on_hover_text(format!("Remove @{} from '{}'", m.instance_name, grp.name))
+                                            .clicked()
+                                        {
+                                            member_to_remove =
+                                                Some((grp.name.clone(), m.instance_name.clone()));
+                                        }
+                                    });
                                 }
                             });
                         });
@@ -2047,6 +2079,98 @@ impl AzezApp {
 
                 if let Some(g) = group_to_launch {
                     self.launch_group(&g);
+                }
+                if let Some(target_name) = group_to_add_open {
+                    if let Some(mut grp) = self
+                        .saved_groups
+                        .iter()
+                        .find(|g| g.name.eq_ignore_ascii_case(&target_name))
+                        .cloned()
+                    {
+                        let mut added = 0usize;
+                        let mut updated = 0usize;
+                        for inst in &self.instances {
+                            let mut pids = inst.last_tel.job.active_pids.clone();
+                            if !pids.contains(&inst.last_tel.root_pid) {
+                                pids.push(inst.last_tel.root_pid);
+                            }
+                            let live_rect = find_window_for_pids(&pids)
+                                .and_then(|(h, _)| get_window_rect(h))
+                                .or(inst.last_rect);
+                            if let Some(r) = live_rect {
+                                save_instance_window_rect(&inst.instance_name, r);
+                            }
+                            let new_member = InstanceGroupMember {
+                                instance_name: inst.instance_name.clone(),
+                                app_path: inst.app_path.clone(),
+                                border_color: inst.border,
+                                isolation_mode: inst.isolation_mode,
+                                region: inst
+                                    .persona
+                                    .as_ref()
+                                    .map(|p| p.region)
+                                    .unwrap_or(GeoRegion::AutoRandom),
+                                shared_dir: inst.shared_folder.clone(),
+                                saved_rect: live_rect,
+                            };
+                            if let Some(existing) = grp
+                                .members
+                                .iter_mut()
+                                .find(|m| m.instance_name.eq_ignore_ascii_case(&new_member.instance_name))
+                            {
+                                *existing = new_member;
+                                updated += 1;
+                            } else {
+                                grp.members.push(new_member);
+                                added += 1;
+                            }
+                        }
+                        match upsert_group(grp.clone()) {
+                            Ok(all) => {
+                                self.saved_groups = all;
+                                self.status_banner = Some((
+                                    format!(
+                                        "Updated group '{}' (+{} added, {} updated — {} total).",
+                                        grp.name,
+                                        added,
+                                        updated,
+                                        grp.members.len()
+                                    ),
+                                    emerald(),
+                                ));
+                            }
+                            Err(e) => {
+                                self.status_banner =
+                                    Some((format!("Failed to update group: {e}"), crimson()));
+                            }
+                        }
+                    }
+                }
+                if let Some((grp_name, inst_name)) = member_to_remove {
+                    if let Some(mut grp) = self
+                        .saved_groups
+                        .iter()
+                        .find(|g| g.name.eq_ignore_ascii_case(&grp_name))
+                        .cloned()
+                    {
+                        grp.members
+                            .retain(|m| !m.instance_name.eq_ignore_ascii_case(&inst_name));
+                        if grp.members.is_empty() {
+                            if let Ok(all) = delete_group(&grp.name) {
+                                self.saved_groups = all;
+                                self.status_banner = Some((
+                                    format!("Removed last member; deleted group '{}'.", grp.name),
+                                    amber(),
+                                ));
+                            }
+                        } else if let Ok(all) = upsert_group(grp.clone()) {
+                            self.saved_groups = all;
+                            self.status_banner = Some((
+                                format!("Removed @{inst_name} from group '{}'.", grp.name),
+                                amber(),
+                            ));
+                        }
+                    }
                 }
                 if let Some(del) = group_to_delete {
                     if let Ok(all) = delete_group(&del) {
