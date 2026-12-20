@@ -21,6 +21,7 @@ pub mod fleet;
 pub mod groups;
 pub mod gui_bridge;
 pub mod honeypot;
+pub mod input_router;
 pub mod instance;
 pub mod integration;
 pub mod job;
@@ -65,6 +66,10 @@ pub use gui_bridge::{
     find_window_for_pids, get_window_rect, load_instance_window_rect, pick_free_localhost_port,
     read_gui_instance_text, save_instance_window_rect, send_text_to_gui_instance, set_window_rect,
     GuiSnapshot, WindowRect,
+};
+pub use input_router::{
+    enumerate_input_devices, list_routable_windows, DetectedInputDevice, GamepadPreset,
+    InputDeviceId, InputDeviceKind, InputRouteBinding, InputRouterHandle, InputRouterSnapshot,
 };
 pub use instance::{
     ensure_named_instance, inspect_named_instance, list_named_instances, named_instance_dir,

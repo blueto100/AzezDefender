@@ -17,17 +17,18 @@ use crate::theme::{
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
     cleanup_stale_acls, compute_auto_split, create_windows_shortcut, delete_group, desktop_dir,
-    detect_host_hardware, ensure_named_instance, find_window_for_pids, get_window_rect,
-    install_context_menu, is_context_menu_installed, launch_cloned_instance, list_active_sessions,
-    list_named_instances, load_groups, load_instance_window_rect, normalize_instance_name,
-    pending_journal_count, remove_context_menu, run_redteam_selftest, save_fleet_state,
-    save_instance_window_rect, scan_installed_apps, send_session_command, set_window_rect,
-    snapshot_named_instance, upsert_group, verify_egress_ip, wipe_named_instance, AuditEventKind,
-    BorderColor, CloneInstanceConfig, CloneIsolationMode, CowDiff, DevicePersona,
-    FleetInstanceSnapshot, FleetStateFile, GeoRegion, HostHardwareInfo, IndexedApp, InstanceGroup,
-    InstanceGroupMember, NamedInstanceConfig, NamedInstanceSummary, RegionalProxyPool,
-    SandboxConfig, SandboxSession, SandboxTelemetry, SelfTestReport, ShortcutSpec, TargetScope,
-    ToolchainKind, WindowRect,
+    detect_host_hardware, ensure_named_instance, enumerate_input_devices, find_window_for_pids,
+    get_window_rect, install_context_menu, is_context_menu_installed, launch_cloned_instance,
+    list_active_sessions, list_named_instances, list_routable_windows, load_groups,
+    load_instance_window_rect, normalize_instance_name, pending_journal_count, remove_context_menu,
+    run_redteam_selftest, save_fleet_state, save_instance_window_rect, scan_installed_apps,
+    send_session_command, set_window_rect, snapshot_named_instance, upsert_group, verify_egress_ip,
+    wipe_named_instance, AuditEventKind, BorderColor, CloneInstanceConfig, CloneIsolationMode,
+    CowDiff, DetectedInputDevice, DevicePersona, FleetInstanceSnapshot, FleetStateFile,
+    GamepadPreset, GeoRegion, HostHardwareInfo, IndexedApp, InputDeviceId, InputDeviceKind,
+    InputRouteBinding, InputRouterHandle, InstanceGroup, InstanceGroupMember, NamedInstanceConfig,
+    NamedInstanceSummary, RegionalProxyPool, SandboxConfig, SandboxSession, SandboxTelemetry,
+    SelfTestReport, ShortcutSpec, TargetScope, ToolchainKind, WindowRect,
 };
 use azez_firewall::NetworkMode;
 use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Vec2, ViewportCommand};
@@ -45,6 +46,7 @@ enum ActiveView {
     Telemetry,
     AuditFeed,
     Instances,
+    InputRouting,
 }
 
 const HISTORY_LEN: usize = 90;
@@ -292,6 +294,15 @@ pub struct AzezApp {
     show_about: bool,
     ui_theme: UiTheme,
     cloner_only: bool,
+
+    // Multi-Device Per-Window Input Router (Controllers, Keyboards, Mice)
+    input_router: InputRouterHandle,
+    detected_devices: Vec<DetectedInputDevice>,
+    routable_windows: Vec<(isize, String)>,
+    input_bindings: Vec<InputRouteBinding>,
+    selected_input_device: Option<InputDeviceId>,
+    selected_target_hwnd: isize,
+    selected_gamepad_preset: GamepadPreset,
 }
 
 impl AzezApp {
@@ -425,6 +436,13 @@ impl AzezApp {
             show_about: false,
             ui_theme,
             cloner_only,
+            input_router: InputRouterHandle::spawn(),
+            detected_devices: enumerate_input_devices(),
+            routable_windows: list_routable_windows(),
+            input_bindings: Vec::new(),
+            selected_input_device: Some(InputDeviceId::Gamepad(0)),
+            selected_target_hwnd: 0,
+            selected_gamepad_preset: GamepadPreset::TrackmaniaRacing,
         }
     }
 
@@ -1303,6 +1321,12 @@ impl eframe::App for AzezApp {
                         ActiveView::Instances,
                         "Instances & Clones",
                     );
+                    nav_item(
+                        ui,
+                        &mut self.view,
+                        ActiveView::InputRouting,
+                        "Input Routing",
+                    );
                 });
         }
 
@@ -1349,11 +1373,71 @@ impl eframe::App for AzezApp {
                     ui.add_space(12.0);
                 }
 
+                if self.cloner_only {
+                    ui.horizontal(|ui| {
+                        let cloner_active = self.view == ActiveView::Instances;
+                        let input_active = self.view == ActiveView::InputRouting;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Instances & Clones")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(if cloner_active {
+                                            Color32::BLACK
+                                        } else {
+                                            text_secondary()
+                                        }),
+                                )
+                                .fill(if cloner_active { cyan() } else { bg_card() })
+                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .min_size(Vec2::new(145.0, 30.0)),
+                            )
+                            .clicked()
+                        {
+                            self.view = ActiveView::Instances;
+                        }
+                        let routing_label = if self.input_router.is_active() {
+                            format!("Input Routing ({} LIVE)", self.input_bindings.len())
+                        } else {
+                            "Input Routing".to_string()
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(routing_label)
+                                        .size(12.5)
+                                        .strong()
+                                        .color(if input_active {
+                                            Color32::BLACK
+                                        } else {
+                                            text_secondary()
+                                        }),
+                                )
+                                .fill(if input_active {
+                                    emerald()
+                                } else {
+                                    bg_card()
+                                })
+                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .min_size(Vec2::new(145.0, 30.0)),
+                            )
+                            .clicked()
+                        {
+                            self.detected_devices = enumerate_input_devices();
+                            self.routable_windows = self.collect_routable_targets();
+                            self.view = ActiveView::InputRouting;
+                        }
+                    });
+                    ui.add_space(12.0);
+                }
+
                 egui::ScrollArea::vertical().show(ui, |ui| match self.view {
                     ActiveView::QuickLaunch => self.render_quick_launch_view(ui),
                     ActiveView::Telemetry => self.render_telemetry_view(ui),
                     ActiveView::AuditFeed => self.render_audit_feed_view(ui),
                     ActiveView::Instances => self.render_cloner_view(ui),
+                    ActiveView::InputRouting => self.render_input_routing_view(ui),
                 });
             });
 
@@ -1546,6 +1630,424 @@ impl AzezApp {
                     .color(crimson()),
             );
         });
+    }
+
+    fn collect_routable_targets(&self) -> Vec<(isize, String)> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        // 1. Prioritize live Azez Cloner / Sandbox instances first
+        for inst in &self.instances {
+            let mut pids = inst.last_tel.job.active_pids.clone();
+            if !pids.contains(&inst.last_tel.root_pid) {
+                pids.push(inst.last_tel.root_pid);
+            }
+            if let Some((hwnd, title)) = find_window_for_pids(&pids) {
+                if seen.insert(hwnd) {
+                    let clean_title = if title.is_empty() {
+                        inst.label.clone()
+                    } else {
+                        title
+                    };
+                    out.push((
+                        hwnd,
+                        format!("@{} — {}", inst.instance_name, clean_title),
+                    ));
+                }
+            }
+        }
+        // 2. Include all other visible desktop game/app windows (e.g. Minecraft, Trackmania)
+        for (hwnd, title) in list_routable_windows() {
+            if seen.insert(hwnd) {
+                out.push((hwnd, title));
+            }
+        }
+        out
+    }
+
+    fn render_input_routing_view(&mut self, ui: &mut egui::Ui) {
+        let snap = self.input_router.snapshot();
+
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Multi-Device Input Routing")
+                        .size(20.0)
+                        .strong()
+                        .color(text_primary()),
+                );
+                ui.label(
+                    RichText::new("Bind a specific Controller, Keyboard, or Mouse exclusively to one window — play two games (e.g. Minecraft or Trackmania) side-by-side at the same time.")
+                        .size(12.0)
+                        .color(text_secondary()),
+                );
+            });
+        });
+        ui.add_space(12.0);
+
+        // Master Control Bar
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                let is_live = snap.routing_active;
+                let toggle_label = if is_live {
+                    "Stop Input Routing"
+                } else {
+                    "Start Input Routing"
+                };
+                if ui
+                    .add_enabled(
+                        is_live || !self.input_bindings.is_empty(),
+                        egui::Button::new(
+                            RichText::new(toggle_label)
+                                .size(13.0)
+                                .color(Color32::BLACK)
+                                .strong(),
+                        )
+                        .fill(if is_live { crimson() } else { emerald() })
+                        .min_size(Vec2::new(160.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    let next = !is_live;
+                    self.input_router.set_bindings(self.input_bindings.clone());
+                    self.input_router.set_active(next);
+                    self.status_banner = Some((
+                        if next {
+                            format!(
+                                "Input Routing LIVE across {} device binding(s).",
+                                self.input_bindings.iter().filter(|b| b.enabled).count()
+                            )
+                        } else {
+                            "Input Routing paused — all held keys released cleanly.".to_string()
+                        },
+                        if next { emerald() } else { amber() },
+                    ));
+                }
+
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Rescan Devices & Windows")
+                                .size(12.0)
+                                .color(text_primary()),
+                        )
+                        .fill(bg_card_hover())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .min_size(Vec2::new(165.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    self.detected_devices = enumerate_input_devices();
+                    self.routable_windows = self.collect_routable_targets();
+                    if self.selected_target_hwnd == 0 {
+                        if let Some((h, _)) = self.routable_windows.first() {
+                            self.selected_target_hwnd = *h;
+                        }
+                    }
+                }
+
+                ui.add_space(8.0);
+                status_pill(
+                    ui,
+                    if is_live { "ROUTING LIVE" } else { "PAUSED" },
+                    if is_live { emerald() } else { text_muted() },
+                    if is_live {
+                        emerald_tint()
+                    } else {
+                        bg_card_hover()
+                    },
+                );
+                status_pill(
+                    ui,
+                    &format!("{} events routed", snap.events_routed),
+                    cyan(),
+                    cyan_tint(),
+                );
+            });
+
+            // Live Device Identifier Strip
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .fill(bg_canvas())
+                .stroke(Stroke::new(1.0, border_hairline()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Device Identifier:")
+                                .size(11.5)
+                                .strong()
+                                .color(text_secondary()),
+                        );
+                        if let (Some(last_id), Some(last_lbl)) =
+                            (snap.last_active_device, snap.last_active_label.as_ref())
+                        {
+                            let friendly = self
+                                .detected_devices
+                                .iter()
+                                .find(|d| d.id == last_id)
+                                .map(|d| d.label.clone())
+                                .unwrap_or_else(|| last_lbl.clone());
+                            status_pill(ui, &friendly, cyan(), cyan_tint());
+                            if ui.small_button("Select This Device").clicked() {
+                                self.selected_input_device = Some(last_id);
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new(
+                                    "Press any button on a controller, tap a keyboard, or click a mouse to identify it.",
+                                )
+                                .size(11.5)
+                                .color(text_muted()),
+                            );
+                        }
+                    });
+                });
+        });
+
+        ui.add_space(12.0);
+
+        // Bind Device -> Window Builder Card
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new("BIND DEVICE TO TARGET WINDOW")
+                    .size(11.0)
+                    .strong()
+                    .color(text_muted()),
+            );
+            ui.add_space(8.0);
+
+            if self.routable_windows.is_empty() {
+                self.routable_windows = self.collect_routable_targets();
+            }
+            if self.selected_target_hwnd == 0 {
+                if let Some((h, _)) = self.routable_windows.first() {
+                    self.selected_target_hwnd = *h;
+                }
+            }
+
+            let selected_dev_label = self
+                .selected_input_device
+                .and_then(|id| {
+                    self.detected_devices
+                        .iter()
+                        .find(|d| d.id == id)
+                        .map(|d| d.label.clone())
+                })
+                .unwrap_or_else(|| "Select Controller / Keyboard / Mouse...".to_string());
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Input Device:").color(text_secondary()));
+                egui::ComboBox::from_id_salt("azez_input_device_picker")
+                    .width(280.0)
+                    .selected_text(RichText::new(&selected_dev_label).size(12.0))
+                    .show_ui(ui, |ui| {
+                        for dev in &self.detected_devices {
+                            let tag = format!("[{}] {}", dev.kind.label(), dev.label);
+                            ui.selectable_value(
+                                &mut self.selected_input_device,
+                                Some(dev.id),
+                                tag,
+                            );
+                        }
+                    });
+            });
+
+            ui.add_space(6.0);
+            let selected_win_label = self
+                .routable_windows
+                .iter()
+                .find(|(h, _)| *h == self.selected_target_hwnd)
+                .map(|(_, t)| t.clone())
+                .unwrap_or_else(|| "Select Target Game / Instance Window...".to_string());
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Target Window:").color(text_secondary()));
+                egui::ComboBox::from_id_salt("azez_input_window_picker")
+                    .width(340.0)
+                    .selected_text(RichText::new(&selected_win_label).size(12.0))
+                    .show_ui(ui, |ui| {
+                        for (hwnd, title) in &self.routable_windows {
+                            let short = if title.len() > 64 {
+                                format!("{}...", &title[..64])
+                            } else {
+                                title.clone()
+                            };
+                            ui.selectable_value(&mut self.selected_target_hwnd, *hwnd, short);
+                        }
+                    });
+            });
+
+            let is_gamepad = matches!(self.selected_input_device, Some(InputDeviceId::Gamepad(_)));
+            if is_gamepad {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Game Preset:").color(text_secondary()));
+                    egui::ComboBox::from_id_salt("azez_gamepad_preset_picker")
+                        .width(340.0)
+                        .selected_text(
+                            RichText::new(self.selected_gamepad_preset.label()).size(11.5),
+                        )
+                        .show_ui(ui, |ui| {
+                            for preset in GamepadPreset::ALL {
+                                ui.selectable_value(
+                                    &mut self.selected_gamepad_preset,
+                                    *preset,
+                                    preset.label(),
+                                );
+                            }
+                        });
+                });
+            }
+
+            ui.add_space(10.0);
+            let can_bind =
+                self.selected_input_device.is_some() && self.selected_target_hwnd != 0;
+            if ui
+                .add_enabled(
+                    can_bind,
+                    egui::Button::new(
+                        RichText::new("+ Bind Device to Window")
+                            .size(12.5)
+                            .color(Color32::BLACK)
+                            .strong(),
+                    )
+                    .fill(cyan())
+                    .min_size(Vec2::new(180.0, 30.0)),
+                )
+                .clicked()
+            {
+                if let Some(dev_id) = self.selected_input_device {
+                    let binding = InputRouteBinding {
+                        device_id: dev_id,
+                        device_label: selected_dev_label.clone(),
+                        target_hwnd: self.selected_target_hwnd,
+                        target_label: selected_win_label.clone(),
+                        preset: self.selected_gamepad_preset,
+                        enabled: true,
+                    };
+                    if let Some(existing) = self
+                        .input_bindings
+                        .iter_mut()
+                        .find(|b| b.device_id == dev_id)
+                    {
+                        *existing = binding;
+                    } else {
+                        self.input_bindings.push(binding);
+                    }
+                    self.input_router.set_bindings(self.input_bindings.clone());
+                    self.status_banner = Some((
+                        format!("Bound '{selected_dev_label}' -> '{selected_win_label}'."),
+                        emerald(),
+                    ));
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+
+        // Active Routes List
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(format!(
+                    "ACTIVE DEVICE ROUTES ({})",
+                    self.input_bindings.len()
+                ))
+                .size(11.0)
+                .strong()
+                .color(text_muted()),
+            );
+            ui.add_space(6.0);
+
+            if self.input_bindings.is_empty() {
+                ui.label(
+                    RichText::new("No devices bound yet. Example: Bind Controller 1 -> Window 1 (Trackmania) and Controller 2 -> Window 2 (Trackmania or Minecraft), then click Start Input Routing.")
+                        .size(12.0)
+                        .color(text_muted()),
+                );
+            } else {
+                let mut remove_idx: Option<usize> = None;
+                let mut changed = false;
+
+                for (idx, b) in self.input_bindings.iter_mut().enumerate() {
+                    egui::Frame::new()
+                        .fill(bg_canvas())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.checkbox(&mut b.enabled, "").changed() {
+                                    changed = true;
+                                }
+                                status_pill(
+                                    ui,
+                                    &format!("[{}] {}", b.device_id.kind().label(), b.device_label),
+                                    cyan(),
+                                    cyan_tint(),
+                                );
+                                ui.label(RichText::new("->").strong().color(text_muted()));
+                                status_pill(
+                                    ui,
+                                    &b.target_label,
+                                    emerald(),
+                                    emerald_tint(),
+                                );
+                                if b.device_id.kind() == InputDeviceKind::Gamepad {
+                                    egui::ComboBox::from_id_salt(format!("route_preset_{idx}"))
+                                        .width(165.0)
+                                        .selected_text(
+                                            RichText::new(b.preset.short_label()).size(11.0),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for p in GamepadPreset::ALL {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut b.preset,
+                                                        *p,
+                                                        p.short_label(),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    changed = true;
+                                                }
+                                            }
+                                        });
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Remove").clicked() {
+                                            remove_idx = Some(idx);
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
+
+                if let Some(i) = remove_idx {
+                    self.input_bindings.remove(i);
+                    changed = true;
+                }
+                if changed {
+                    self.input_router.set_bindings(self.input_bindings.clone());
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Gaming Tip: In Minecraft, press F3 + P once per window to disable auto-pause when unfocused. In Trackmania and other games, set Display Mode to Borderless Windowed so both windows run at full FPS.")
+                .size(11.5)
+                .color(text_muted()),
+        );
     }
 
     fn render_cloner_view(&mut self, ui: &mut egui::Ui) {
