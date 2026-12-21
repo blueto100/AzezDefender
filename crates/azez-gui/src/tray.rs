@@ -61,7 +61,12 @@ pub fn remove_tray_icon() {
     // SAFETY: `hwnd` was created by `spawn_system_tray` with `uID = TRAY_ICON_UID`.
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-        let _ = PostMessageW(hwnd, WM_QUIT, WPARAM(0), LPARAM(0));
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            hwnd,
+            windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
