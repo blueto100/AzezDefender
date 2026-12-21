@@ -17,7 +17,8 @@ use crate::theme::{
     UiTheme,
 };
 use crate::tray::{
-    remove_from_main_taskbar, spawn_system_tray, sync_rounded_window_corners, TrayAction,
+    remove_from_main_taskbar, remove_tray_icon, spawn_system_tray, sync_rounded_window_corners,
+    TrayAction,
 };
 use azez_core::{
     cleanup_stale_acls, compute_auto_split, create_windows_shortcut, delete_group, desktop_dir,
@@ -1162,6 +1163,7 @@ impl eframe::App for AzezApp {
                 TrayAction::PanicKillAll => self.kill_all_instances("Tray Panic Kill"),
                 TrayAction::Quit => {
                     self.kill_all_instances("Shutdown");
+                    remove_tray_icon();
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
@@ -1179,29 +1181,31 @@ impl eframe::App for AzezApp {
             if !self.instances.is_empty() { 33 } else { 150 },
         ));
 
-        // Outer GPU-antialiased rounded window frame (transparent viewport corners)
+        // Outer GPU-antialiased rounded window frame (single crisp 1px border, zero double borders)
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(bg_canvas())
                     .corner_radius(CornerRadius::same(14))
-                    .stroke(Stroke::new(1.0, border_hairline()))
-                    .inner_margin(egui::Margin::same(1)),
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::same(0)),
             )
             .show(ctx, |ui| {
+                let outer_rect = ui.max_rect();
                 // 1. Borderless Custom Top Drag Bar (NO native Windows controls)
                 egui::TopBottomPanel::top("azez_topbar")
                     .exact_height(46.0)
+                    .show_separator_line(true)
                     .frame(
                         egui::Frame::new()
                             .fill(bg_sidebar())
                             .corner_radius(CornerRadius {
-                                nw: 13,
-                                ne: 13,
+                                nw: 14,
+                                ne: 14,
                                 sw: 0,
                                 se: 0,
                             })
-                            .stroke(Stroke::new(1.0, border_hairline()))
+                            .stroke(Stroke::NONE)
                             .inner_margin(egui::Margin::symmetric(14, 0)),
                     )
                     .show_inside(ui, |ui| {
@@ -1246,6 +1250,11 @@ impl eframe::App for AzezApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    let close_tip = if self.instances.is_empty() {
+                                        "Close AzezDefender"
+                                    } else {
+                                        "Hide to System Tray while instances stay running (Right-click tray icon to Quit)"
+                                    };
                                     if ui
                                         .add(
                                             egui::Button::new(
@@ -1258,13 +1267,16 @@ impl eframe::App for AzezApp {
                                             .stroke(Stroke::NONE)
                                             .min_size(Vec2::new(28.0, 26.0)),
                                         )
-                                        .on_hover_text(
-                                            "Hide to System Tray (Right-click tray icon to Quit)",
-                                        )
+                                        .on_hover_text(close_tip)
                                         .clicked()
                                     {
-                                        self.window_visible = false;
-                                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                                        if self.instances.is_empty() {
+                                            remove_tray_icon();
+                                            ctx.send_viewport_cmd(ViewportCommand::Close);
+                                        } else {
+                                            self.window_visible = false;
+                                            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                                        }
                                     }
                                     if ui
                                         .add(
@@ -1354,16 +1366,17 @@ impl eframe::App for AzezApp {
                         .resizable(true)
                         .default_width(180.0)
                         .width_range(148.0..=240.0)
+                        .show_separator_line(true)
                         .frame(
                             egui::Frame::new()
                                 .fill(bg_sidebar())
                                 .corner_radius(CornerRadius {
                                     nw: 0,
                                     ne: 0,
-                                    sw: 13,
+                                    sw: 14,
                                     se: 0,
                                 })
-                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .stroke(Stroke::NONE)
                                 .inner_margin(egui::Margin::same(12)),
                         )
                         .show_inside(ui, |ui| {
@@ -1402,6 +1415,7 @@ impl eframe::App for AzezApp {
                         .resizable(true)
                         .default_width(290.0)
                         .width_range(220.0..=420.0)
+                        .show_separator_line(true)
                         .frame(
                             egui::Frame::new()
                                 .fill(bg_sidebar())
@@ -1409,9 +1423,9 @@ impl eframe::App for AzezApp {
                                     nw: 0,
                                     ne: 0,
                                     sw: 0,
-                                    se: 13,
+                                    se: 14,
                                 })
-                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .stroke(Stroke::NONE)
                                 .inner_margin(egui::Margin::same(14)),
                         )
                         .show_inside(ui, |ui| {
@@ -1427,13 +1441,14 @@ impl eframe::App for AzezApp {
                             .corner_radius(CornerRadius {
                                 nw: 0,
                                 ne: 0,
-                                sw: if self.cloner_only { 13 } else { 0 },
+                                sw: if self.cloner_only { 14 } else { 0 },
                                 se: if ctx.screen_rect().width() < 680.0 {
-                                    13
+                                    14
                                 } else {
                                     0
                                 },
                             })
+                            .stroke(Stroke::NONE)
                             .inner_margin(egui::Margin::same(20)),
                     )
                     .show_inside(ui, |ui| {
@@ -1546,6 +1561,14 @@ impl eframe::App for AzezApp {
                             ActiveView::InputRouting => self.render_input_routing_view(ui),
                         });
                     });
+
+                // Single clean 1px rounded outline over the entire window perimeter (zero double borders)
+                ui.painter().rect_stroke(
+                    outer_rect.shrink(0.5),
+                    CornerRadius::same(14),
+                    Stroke::new(1.0, border_hairline()),
+                    egui::StrokeKind::Inside,
+                );
             });
 
         // Clean About Modal (keeps main toolbar purely product-focused)
@@ -1561,10 +1584,13 @@ impl eframe::App for AzezApp {
                         }
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new("AzezDefender v0.1.0")
-                                    .size(16.0)
-                                    .strong()
-                                    .color(text_primary()),
+                                RichText::new(format!(
+                                    "AzezDefender v{}",
+                                    env!("CARGO_PKG_VERSION")
+                                ))
+                                .size(16.0)
+                                .strong()
+                                .color(text_primary()),
                             );
                             ui.label(
                                 RichText::new("Created by Omar Kamal (@blueto100)")
@@ -1589,6 +1615,15 @@ impl eframe::App for AzezApp {
                     }
                 });
         }
+    }
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        remove_tray_icon();
+    }
+}
+
+impl Drop for AzezApp {
+    fn drop(&mut self) {
+        remove_tray_icon();
     }
 }
 

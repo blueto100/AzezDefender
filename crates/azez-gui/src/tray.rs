@@ -43,6 +43,27 @@ pub enum TrayAction {
 }
 
 static TRAY_TX: OnceLock<Sender<TrayAction>> = OnceLock::new();
+static TRAY_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Immediately deletes our System Tray notification icon so no ghost icon ever lingers on exit.
+pub fn remove_tray_icon() {
+    let raw = TRAY_HWND.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if raw == 0 {
+        return;
+    }
+    let hwnd = HWND(raw as *mut std::ffi::c_void);
+    let nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_UID,
+        ..Default::default()
+    };
+    // SAFETY: `hwnd` was created by `spawn_system_tray` with `uID = TRAY_ICON_UID`.
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        let _ = PostMessageW(hwnd, WM_QUIT, WPARAM(0), LPARAM(0));
+    }
+}
 
 /// Removes all visible top-level windows owned by the current process from the Windows
 /// main taskbar strip via COM `ITaskbarList::DeleteTab`, while keeping the borderless
@@ -98,6 +119,14 @@ unsafe fn apply_rounding_to_hwnd(h: HWND) {
         h,
         windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
         (&pref as *const u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    // Suppress Windows 11's rectangular 1px DWM border around our transparent rounded viewport.
+    let no_border: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
+    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR,
+        (&no_border as *const u32).cast(),
         std::mem::size_of::<u32>() as u32,
     );
 }
@@ -195,6 +224,7 @@ pub fn spawn_system_tray() -> Receiver<TrayAction> {
         }
 
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        TRAY_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
