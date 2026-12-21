@@ -1691,43 +1691,46 @@ impl AzezApp {
                                     .color(emerald()),
                                 );
                             });
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "PID {} | {} border",
-                                        inst.last_tel.root_pid,
-                                        inst.border.label()
-                                    ))
-                                    .size(10.5)
-                                    .color(text_muted()),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("Kill").clicked() {
-                                        kill_idx = Some(idx);
-                                    }
-                                    let f_lbl = if inst.last_tel.job.frozen { "Resume" } else { "Freeze" };
-                                    if ui.small_button(f_lbl).clicked() {
-                                        toggle_freeze_idx = Some(idx);
-                                    }
-                                    let restricted =
-                                        inst.isolation_mode == CloneIsolationMode::FullSandbox;
-                                    let folder_lbl = if restricted {
-                                        "Unrestrict"
+                            ui.label(
+                                RichText::new(format!(
+                                    "PID {} · {} border",
+                                    inst.last_tel.root_pid,
+                                    inst.border.label()
+                                ))
+                                .size(10.5)
+                                .color(text_muted()),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                let f_lbl = if inst.last_tel.job.frozen {
+                                    "Resume"
+                                } else {
+                                    "Freeze"
+                                };
+                                if ui.small_button(f_lbl).clicked() {
+                                    toggle_freeze_idx = Some(idx);
+                                }
+                                if ui.small_button("Kill").clicked() {
+                                    kill_idx = Some(idx);
+                                }
+                                let restricted =
+                                    inst.isolation_mode == CloneIsolationMode::FullSandbox;
+                                let folder_lbl = if restricted {
+                                    "Unlock Folders"
+                                } else {
+                                    "Lock Folders"
+                                };
+                                if ui
+                                    .small_button(folder_lbl)
+                                    .on_hover_text(if restricted {
+                                        "Show Downloads, Desktop, Documents & Pictures in this running instance"
                                     } else {
-                                        "Restrict"
-                                    };
-                                    if ui
-                                        .small_button(folder_lbl)
-                                        .on_hover_text(if restricted {
-                                            "Expose Downloads, Desktop, Documents & Pictures in this running instance immediately"
-                                        } else {
-                                            "Hide host user folders from this instance's home folder"
-                                        })
-                                        .clicked()
-                                    {
-                                        toggle_folders_idx = Some(idx);
-                                    }
-                                });
+                                        "Hide host user folders from this instance's home folder"
+                                    })
+                                    .clicked()
+                                {
+                                    toggle_folders_idx = Some(idx);
+                                }
                             });
                         });
                     ui.add_space(6.0);
