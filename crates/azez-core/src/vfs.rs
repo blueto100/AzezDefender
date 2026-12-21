@@ -131,8 +131,79 @@ impl EphemeralVfs {
     /// Removes the ephemeral VFS directory on session teardown (no-op for persistent vaults).
     pub fn cleanup(&self) {
         if !self.persistent {
+            unlink_user_folder_links(&self.root);
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+}
+
+const USER_FOLDER_NAMES: &[&str] = &["Downloads", "Desktop", "Documents", "Pictures"];
+
+fn is_reparse_point(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    std::fs::symlink_metadata(path)
+        .map(|m| (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        .unwrap_or(false)
+}
+
+/// Safely removes an NTFS junction stub without ever touching files in its target folder.
+fn unlink_junction_if_reparse(path: &Path) {
+    if is_reparse_point(path) {
+        let _ = std::fs::remove_dir(path);
+    }
+}
+
+/// Unlinks any host user-folder junctions (`Downloads`, `Desktop`, `Documents`, `Pictures`)
+/// inside `vault_root` before recursive cleanup or when switching to strict single-folder mode.
+pub fn unlink_user_folder_links(vault_root: &Path) {
+    for name in USER_FOLDER_NAMES {
+        unlink_junction_if_reparse(&vault_root.join(name));
+    }
+}
+
+/// When `expose_host_folders` is `true` (instance is NOT restricted to a single folder),
+/// creates zero-admin NTFS directory junctions inside `vault_root` for `Downloads`, `Desktop`,
+/// `Documents`, and `Pictures` so file pickers inside cloned apps show the user's real folders
+/// while keeping app data/cookies/dotfiles isolated in `vault_root`.
+/// When `false`, unlinks any existing junctions so strict single-folder mode remains sealed.
+pub fn sync_user_folder_links(vault_root: &Path, expose_host_folders: bool) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if !expose_host_folders {
+        unlink_user_folder_links(vault_root);
+        return;
+    }
+
+    let targets: [(&str, Option<PathBuf>); 4] = [
+        ("Downloads", dirs::download_dir()),
+        ("Desktop", dirs::desktop_dir()),
+        ("Documents", dirs::document_dir()),
+        ("Pictures", dirs::picture_dir()),
+    ];
+
+    for (name, target_opt) in targets {
+        let Some(target) = target_opt else {
+            continue;
+        };
+        if !target.is_dir() {
+            continue;
+        }
+        let link = vault_root.join(name);
+        if std::fs::symlink_metadata(&link).is_ok() {
+            continue;
+        }
+        let _ = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &target.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
 }
 

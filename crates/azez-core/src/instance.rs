@@ -231,6 +231,7 @@ pub fn wipe_named_instance(name: &str) -> Result<()> {
     let clean = normalize_instance_name(name);
     let dir = named_instance_dir(&clean);
     if dir.exists() {
+        crate::vfs::unlink_user_folder_links(&dir);
         std::fs::remove_dir_all(&dir)?;
     }
     Ok(())

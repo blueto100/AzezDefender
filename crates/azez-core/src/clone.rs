@@ -181,6 +181,9 @@ pub fn launch_cloned_instance(cfg: CloneInstanceConfig) -> Result<SandboxSession
     let vault_dir = instance_vault_dir(&app_name, &cfg.instance_name);
     let user_data_dir = vault_dir.join("UserData");
     std::fs::create_dir_all(&user_data_dir)?;
+    // Expose real Downloads / Desktop / Documents / Pictures inside `%USERPROFILE%` whenever
+    // the instance is NOT restricted to a single folder so file pickers find Downloads cleanly.
+    crate::vfs::sync_user_folder_links(&vault_dir, !cfg.restrict_to_single_folder);
 
     let profile_name = instance_profile_name(&app_name, &cfg.instance_name);
 
