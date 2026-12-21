@@ -2629,87 +2629,155 @@ impl AzezApp {
                                     },
                                 );
                             });
-            ui.add_space(6.0);
-            ui.columns(2, |cols| {
-                // Left column: member pills + live auto-balanced resource split bars
-                cols[0].horizontal_wrapped(|ui| {
-                    for m in &grp.members {
-                        let pos_txt = m
-                            .saved_rect
-                            .map(|r| format!(" ({},{} {}x{})", r.x, r.y, r.width, r.height))
-                            .unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            status_pill(
-                                ui,
-                                &format!(
-                                    "@{} · {}{}",
-                                    m.instance_name,
-                                    m.border_color.label(),
-                                    pos_txt
-                                ),
-                                border_to_color32(m.border_color),
-                                bg_card_hover(),
-                            );
-                            if ui
-                                .small_button(RichText::new("x").size(10.0).color(text_muted()))
-                                .on_hover_text(format!(
-                                    "Remove @{} from '{}'",
-                                    m.instance_name, grp.name
-                                ))
-                                .clicked()
-                            {
-                                member_to_remove =
-                                    Some((grp.name.clone(), m.instance_name.clone()));
-                            }
-                        });
-                    }
-                });
-                cols[0].add_space(8.0);
-                draw_split_resource_bar(
-                    &mut cols[0],
-                    "CPU",
-                    self.host_reserve_cpu,
-                    grp.members.len(),
-                    crimson(),
-                );
-                draw_split_resource_bar(
-                    &mut cols[0],
-                    "RAM",
-                    30,
-                    grp.members.len(),
-                    cyan(),
-                );
-                draw_split_resource_bar(
-                    &mut cols[0],
-                    "GPU",
-                    30,
-                    grp.members.len(),
-                    emerald(),
-                );
+                            ui.add_space(8.0);
+                            // Clean full-width wrapping row of compact member pills (never collides with preview!)
+                            ui.horizontal_wrapped(|ui| {
+                                for m in &grp.members {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                        status_pill(
+                                            ui,
+                                            &format!("@{} · {}", m.instance_name, m.border_color.label()),
+                                            border_to_color32(m.border_color),
+                                            Color32::from_rgb(0x16, 0x15, 0x10),
+                                        );
+                                        if ui
+                                            .small_button(
+                                                RichText::new("x")
+                                                    .size(10.0)
+                                                    .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                                            )
+                                            .on_hover_text(format!(
+                                                "Remove @{} from '{}'",
+                                                m.instance_name, grp.name
+                                            ))
+                                            .clicked()
+                                        {
+                                            member_to_remove =
+                                                Some((grp.name.clone(), m.instance_name.clone()));
+                                        }
+                                    });
+                                }
+                            });
 
-                // Right column: miniature 16:9 desktop monitor layout preview (matches azezify-beta .screen)
-                cols[1].vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("SAVED DESKTOP LAYOUT")
-                            .monospace()
-                            .size(9.5)
-                            .strong()
-                            .color(text_muted()),
-                    );
-                    ui.add_space(3.0);
-                    let preview_tiles: Vec<PreviewTile> = grp
-                        .members
-                        .iter()
-                        .map(|m| PreviewTile {
-                            label: m.instance_name.clone(),
-                            color: border_to_color32(m.border_color),
-                            rect: m.saved_rect.map(|r| (r.x, r.y, r.width, r.height)),
-                        })
-                        .collect();
-                    draw_desktop_tile_preview(ui, &preview_tiles);
-                });
-            });
+                            ui.add_space(10.0);
+                            let avail_w = ui.available_width();
+                            let preview_tiles: Vec<PreviewTile> = grp
+                                .members
+                                .iter()
+                                .map(|m| PreviewTile {
+                                    label: m.instance_name.clone(),
+                                    color: border_to_color32(m.border_color),
+                                    rect: m.saved_rect.map(|r| (r.x, r.y, r.width, r.height)),
+                                })
+                                .collect();
+
+                            // Responsive layout: side-by-side when wide enough, stacked cleanly when narrow
+                            if avail_w >= 460.0 {
+                                let preview_w = 224.0;
+                                let bars_w = (avail_w - preview_w - 20.0).max(180.0);
+                                ui.horizontal_top(|ui| {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(bars_w, 0.0),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new("AUTO-BALANCED RESOURCES")
+                                                    .monospace()
+                                                    .size(9.5)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                                            );
+                                            ui.add_space(6.0);
+                                            draw_split_resource_bar(
+                                                ui,
+                                                "CPU",
+                                                self.host_reserve_cpu,
+                                                grp.members.len(),
+                                                Color32::from_rgb(0xFF, 0x77, 0x57),
+                                                bars_w,
+                                            );
+                                            ui.add_space(4.0);
+                                            draw_split_resource_bar(
+                                                ui,
+                                                "RAM",
+                                                30,
+                                                grp.members.len(),
+                                                Color32::from_rgb(0x8A, 0xB4, 0xFF),
+                                                bars_w,
+                                            );
+                                            ui.add_space(4.0);
+                                            draw_split_resource_bar(
+                                                ui,
+                                                "GPU",
+                                                30,
+                                                grp.members.len(),
+                                                Color32::from_rgb(0x86, 0xE3, 0xAB),
+                                                bars_w,
+                                            );
+                                        },
+                                    );
+                                    ui.add_space(16.0);
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(preview_w, 0.0),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new("SAVED DESKTOP LAYOUT")
+                                                    .monospace()
+                                                    .size(9.5)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                                            );
+                                            ui.add_space(4.0);
+                                            draw_desktop_tile_preview(ui, &preview_tiles);
+                                        },
+                                    );
+                                });
+                            } else {
+                                ui.label(
+                                    RichText::new("AUTO-BALANCED RESOURCES")
+                                        .monospace()
+                                        .size(9.5)
+                                        .strong()
+                                        .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                                );
+                                ui.add_space(4.0);
+                                draw_split_resource_bar(
+                                    ui,
+                                    "CPU",
+                                    self.host_reserve_cpu,
+                                    grp.members.len(),
+                                    Color32::from_rgb(0xFF, 0x77, 0x57),
+                                    avail_w,
+                                );
+                                draw_split_resource_bar(
+                                    ui,
+                                    "RAM",
+                                    30,
+                                    grp.members.len(),
+                                    Color32::from_rgb(0x8A, 0xB4, 0xFF),
+                                    avail_w,
+                                );
+                                draw_split_resource_bar(
+                                    ui,
+                                    "GPU",
+                                    30,
+                                    grp.members.len(),
+                                    Color32::from_rgb(0x86, 0xE3, 0xAB),
+                                    avail_w,
+                                );
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new("SAVED DESKTOP LAYOUT")
+                                        .monospace()
+                                        .size(9.5)
+                                        .strong()
+                                        .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                                );
+                                ui.add_space(4.0);
+                                draw_desktop_tile_preview(ui, &preview_tiles);
+                            }
                         });
                     ui.add_space(6.0);
                 }

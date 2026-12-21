@@ -32,7 +32,7 @@ impl UiTheme {
         match self {
             UiTheme::ObsidianDark => "Studio Dark",
             UiTheme::AzezifyDark => "Obsidian",
-            UiTheme::AzezifyLight => "Editorial Paper",
+            UiTheme::AzezifyLight => "Paper",
         }
     }
 
@@ -65,7 +65,7 @@ impl UiTheme {
     }
 }
 
-static ACTIVE_THEME: AtomicU8 = AtomicU8::new(UiTheme::AzezifyLight as u8);
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(UiTheme::ObsidianDark as u8);
 
 pub fn active_theme() -> UiTheme {
     UiTheme::from_u8(ACTIVE_THEME.load(Ordering::Relaxed))
@@ -78,11 +78,11 @@ fn theme_pref_path() -> PathBuf {
         .join("ui_theme.txt")
 }
 
-/// Loads the saved theme preference, defaulting to `UiTheme::AzezifyLight` (Editorial Paper).
+/// Loads the saved theme preference, defaulting to `UiTheme::ObsidianDark` (Studio Dark).
 pub fn load_saved_theme() -> UiTheme {
     std::fs::read_to_string(theme_pref_path())
         .map(|s| UiTheme::from_key(&s))
-        .unwrap_or(UiTheme::AzezifyLight)
+        .unwrap_or(UiTheme::ObsidianDark)
 }
 
 /// Persists the chosen theme preference for future launches.
@@ -453,18 +453,23 @@ pub struct PreviewTile {
 }
 
 /// Miniature 16:9 desktop layout preview widget matching `azezify-beta`'s `.screen` fleet tile map.
+/// Always uses a sleek dark monitor bezel so it sits cleanly inside dark studio lab cards.
 pub fn draw_desktop_tile_preview(ui: &mut egui::Ui, tiles: &[PreviewTile]) {
-    let width = ui.available_width().clamp(160.0, 260.0);
-    let height = (width * 9.0 / 16.0).clamp(90.0, 146.0);
+    let width = ui.available_width().clamp(160.0, 224.0);
+    let height = (width * 9.0 / 16.0).clamp(90.0, 126.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
 
-    // Monitor frame
-    painter.rect_filled(rect, CornerRadius::same(10), bg_input());
+    // Sleek dark monitor bezel (blends cleanly inside the dark-ink Fleet Board card)
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(10),
+        Color32::from_rgb(0x11, 0x10, 0x0B),
+    );
     painter.rect_stroke(
         rect,
         CornerRadius::same(10),
-        Stroke::new(1.0, border_hairline()),
+        Stroke::new(1.0, Color32::from_rgb(0x3B, 0x36, 0x2A)),
         egui::StrokeKind::Inside,
     );
 
@@ -539,18 +544,20 @@ pub fn draw_desktop_tile_preview(ui: &mut egui::Ui, tiles: &[PreviewTile]) {
             egui::Align2::CENTER_CENTER,
             short,
             egui::FontId::monospace(9.5),
-            text_primary(),
+            paper_text(),
         );
     }
 }
 
 /// Dual-segment horizontal resource split bar matching `azezify-beta` `.res-bar`.
+/// Explicitly respects `max_width` so it never overflows adjacent widgets.
 pub fn draw_split_resource_bar(
     ui: &mut egui::Ui,
     label: &str,
     host_reserve_pct: u32,
     active_count: usize,
     bar_color: Color32,
+    max_width: f32,
 ) {
     let host_clamped = host_reserve_pct.min(95);
     let pool = 100u32.saturating_sub(host_clamped);
@@ -559,53 +566,66 @@ pub fn draw_split_resource_bar(
     } else {
         pool
     };
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(34.0, 16.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.label(
-                    egui::RichText::new(label)
-                        .monospace()
-                        .size(10.5)
-                        .strong()
-                        .color(text_muted()),
-                );
-            },
-        );
-        let bar_w = (ui.available_width() - 78.0).max(60.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 8.0), egui::Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(rect, CornerRadius::same(4), bg_input());
-
-        let pool_w = rect.width() * (pool as f32 / 100.0);
-        let host_w = rect.width() - pool_w;
-
-        // Per-instance share bar (left)
-        if pool_w > 1.0 {
-            let r_pool = egui::Rect::from_min_size(rect.min, egui::vec2(pool_w, rect.height()));
-            p.rect_filled(r_pool, CornerRadius::same(4), bar_color);
-        }
-        // Host reserve segment (right, muted)
-        if host_w > 1.0 {
-            let r_host = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + pool_w + 1.0, rect.top()),
-                egui::vec2((host_w - 1.0).max(0.0), rect.height()),
+    let total_w = max_width.max(160.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(total_w, 18.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_max_width(total_w);
+            ui.allocate_ui_with_layout(
+                egui::vec2(32.0, 16.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(label)
+                            .monospace()
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
+                    );
+                },
             );
-            p.rect_filled(r_host, CornerRadius::same(4), border_hairline());
-        }
+            let bar_w = (total_w - 110.0).max(50.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 7.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                Color32::from_rgb(0x11, 0x10, 0x0B),
+            );
 
-        let summary = if active_count > 0 {
-            format!("{each}% x {active_count}")
-        } else {
-            format!("{pool}% pool")
-        };
-        ui.label(
-            egui::RichText::new(summary)
-                .monospace()
-                .size(10.5)
-                .strong()
-                .color(text_secondary()),
-        );
-    });
+            let pool_w = rect.width() * (pool as f32 / 100.0);
+            let host_w = rect.width() - pool_w;
+
+            if pool_w > 1.0 {
+                let r_pool =
+                    egui::Rect::from_min_size(rect.min, egui::vec2(pool_w, rect.height()));
+                p.rect_filled(r_pool, CornerRadius::same(4), bar_color);
+            }
+            if host_w > 1.0 {
+                let r_host = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + pool_w + 1.0, rect.top()),
+                    egui::vec2((host_w - 1.0).max(0.0), rect.height()),
+                );
+                p.rect_filled(
+                    r_host,
+                    CornerRadius::same(4),
+                    Color32::from_rgb(0x3B, 0x36, 0x2A),
+                );
+            }
+
+            let summary = if active_count > 0 {
+                format!("{each}% x {active_count}")
+            } else {
+                format!("{pool}% pool")
+            };
+            ui.label(
+                egui::RichText::new(summary)
+                    .monospace()
+                    .size(10.5)
+                    .strong()
+                    .color(paper_text()),
+            );
+        },
+    );
 }
