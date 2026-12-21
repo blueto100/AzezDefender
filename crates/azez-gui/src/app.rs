@@ -1661,6 +1661,7 @@ impl AzezApp {
             } else {
                 let mut kill_idx = None;
                 let mut toggle_freeze_idx = None;
+                let mut toggle_folders_idx = None;
                 for (idx, inst) in self.instances.iter().enumerate() {
                     let selected = self.selected_instance_id.as_deref() == Some(inst.id.as_str());
                     egui::Frame::new()
@@ -1708,12 +1709,62 @@ impl AzezApp {
                                     if ui.small_button(f_lbl).clicked() {
                                         toggle_freeze_idx = Some(idx);
                                     }
+                                    let restricted =
+                                        inst.isolation_mode == CloneIsolationMode::FullSandbox;
+                                    let folder_lbl = if restricted {
+                                        "Unrestrict"
+                                    } else {
+                                        "Restrict"
+                                    };
+                                    if ui
+                                        .small_button(folder_lbl)
+                                        .on_hover_text(if restricted {
+                                            "Expose Downloads, Desktop, Documents & Pictures in this running instance immediately"
+                                        } else {
+                                            "Hide host user folders from this instance's home folder"
+                                        })
+                                        .clicked()
+                                    {
+                                        toggle_folders_idx = Some(idx);
+                                    }
                                 });
                             });
                         });
                     ui.add_space(6.0);
                 }
 
+                if let Some(i) = toggle_folders_idx {
+                    let inst = &mut self.instances[i];
+                    let app_stem = inst
+                        .app_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("app");
+                    let vault = azez_core::instance_vault_dir(app_stem, &inst.instance_name);
+                    let now_unrestricted =
+                        inst.isolation_mode == CloneIsolationMode::FullSandbox;
+                    if now_unrestricted {
+                        inst.isolation_mode = CloneIsolationMode::HardwareMaskingOnly;
+                        azez_core::vfs::sync_user_folder_links(&vault, true);
+                        self.status_banner = Some((
+                            format!(
+                                "Unrestricted @{} — Downloads, Desktop, Documents & Pictures are now visible in file pickers.",
+                                inst.instance_name
+                            ),
+                            emerald(),
+                        ));
+                    } else {
+                        inst.isolation_mode = CloneIsolationMode::FullSandbox;
+                        azez_core::vfs::sync_user_folder_links(&vault, false);
+                        self.status_banner = Some((
+                            format!(
+                                "Restricted @{} — hid host user folders from its home directory.",
+                                inst.instance_name
+                            ),
+                            amber(),
+                        ));
+                    }
+                }
                 if let Some(i) = toggle_freeze_idx {
                     let inst = &self.instances[i];
                     if inst.last_tel.job.frozen {
