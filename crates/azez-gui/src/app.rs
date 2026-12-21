@@ -16,7 +16,9 @@ use crate::theme::{
     paper_text, status_pill, studio_marker, text_muted, text_primary, text_secondary, PreviewTile,
     UiTheme,
 };
-use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
+use crate::tray::{
+    remove_from_main_taskbar, spawn_system_tray, sync_rounded_window_corners, TrayAction,
+};
 use azez_core::{
     cleanup_stale_acls, compute_auto_split, create_windows_shortcut, delete_group, desktop_dir,
     detect_host_hardware, ensure_named_instance, enumerate_input_devices, find_window_for_pids,
@@ -305,6 +307,7 @@ pub struct AzezApp {
     selected_input_device: Option<InputDeviceId>,
     selected_target_hwnd: isize,
     selected_gamepad_preset: GamepadPreset,
+    last_rounded_size: (i32, i32),
 }
 
 impl AzezApp {
@@ -445,6 +448,7 @@ impl AzezApp {
             selected_input_device: Some(InputDeviceId::Gamepad(0)),
             selected_target_hwnd: 0,
             selected_gamepad_preset: GamepadPreset::TrackmaniaRacing,
+            last_rounded_size: (0, 0),
         }
     }
 
@@ -1125,6 +1129,13 @@ impl eframe::App for AzezApp {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             remove_from_main_taskbar();
         }
+        let scr = ctx.screen_rect();
+        let ppp = ctx.pixels_per_point();
+        sync_rounded_window_corners(
+            &mut self.last_rounded_size,
+            (scr.width() * ppp).round() as i32,
+            (scr.height() * ppp).round() as i32,
+        );
 
         while let Ok(action) = self.tray_rx.try_recv() {
             match action {

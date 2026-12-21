@@ -78,14 +78,7 @@ pub fn remove_from_main_taskbar() {
                 let _ = EnumWindows(Some(cb), LPARAM((&mut ctx as *mut Ctx) as isize));
                 for h in hwnds {
                     let _ = taskbar.DeleteTab(h);
-                    // Apply native Windows 11 rounded corners (`DWMWCP_ROUND = 2`) to our borderless window.
-                    let pref: u32 = 2;
-                    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                        h,
-                        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
-                        (&pref as *const u32).cast(),
-                        std::mem::size_of::<u32>() as u32,
-                    );
+                    apply_rounding_to_hwnd(h);
                 }
             }
         }
@@ -94,6 +87,64 @@ pub fn remove_from_main_taskbar() {
             CoUninitialize();
         }
     });
+}
+
+/// Applies both Win11 DWM rounded corners (`DWMWCP_ROUND`) and a crisp `CreateRoundRectRgn`
+/// window region so borderless windows (`WS_POPUP`) are guaranteed visibly rounded on all
+/// Windows 10 & 11 machines.
+unsafe fn apply_rounding_to_hwnd(h: HWND) {
+    let pref: u32 = 2; // DWMWCP_ROUND
+    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+        h,
+        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+        (&pref as *const u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    );
+    let mut rect = windows::Win32::Foundation::RECT::default();
+    if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(h, &mut rect).is_ok() {
+        let w = (rect.right - rect.left).max(1);
+        let ht = (rect.bottom - rect.top).max(1);
+        let rgn = windows::Win32::Graphics::Gdi::CreateRoundRectRgn(0, 0, w + 1, ht + 1, 20, 20);
+        if !rgn.is_invalid() {
+            // Note: Windows owns `rgn` after `SetWindowRgn` succeeds; do NOT call DeleteObject.
+            let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(h, rgn, true);
+        }
+    }
+}
+
+/// Ensures our visible borderless window stays rounded on initial show and after every resize.
+/// Only invokes Win32 APIs when `(width, height)` changes (0% idle overhead).
+pub fn sync_rounded_window_corners(last_size: &mut (i32, i32), cur_w: i32, cur_h: i32) {
+    if cur_w <= 0 || cur_h <= 0 || *last_size == (cur_w, cur_h) {
+        return;
+    }
+    let my_pid = std::process::id();
+    let mut found = false;
+    // SAFETY: Enumerates only windows owned by our own PID to apply DWM + GDI corner rounding.
+    unsafe {
+        struct Ctx {
+            pid: u32,
+            found: *mut bool,
+        }
+        let mut ctx = Ctx {
+            pid: my_pid,
+            found: &mut found,
+        };
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let c = &*(lparam.0 as *const Ctx);
+            let mut p = 0u32;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut p));
+            if p == c.pid && IsWindowVisible(hwnd).as_bool() {
+                apply_rounding_to_hwnd(hwnd);
+                *c.found = true;
+            }
+            BOOL(1)
+        }
+        let _ = EnumWindows(Some(cb), LPARAM((&mut ctx as *mut Ctx) as isize));
+    }
+    if found {
+        *last_size = (cur_w, cur_h);
+    }
 }
 
 /// Spawns the lightweight Win32 System Tray message-loop thread and returns a receiver
