@@ -11,9 +11,10 @@ use crate::file_picker::{pick_file, pick_file_with_title, pick_folder};
 use crate::panic_hotkey::spawn_global_panic_hotkey;
 use crate::theme::{
     self, amber, amber_tint, bg_canvas, bg_card, bg_card_hover, bg_sidebar, border_hairline,
-    card_frame, crimson, crimson_tint, cyan, cyan_tint, draw_desktop_tile_preview,
-    draw_split_resource_bar, emerald, emerald_tint, status_pill, studio_marker, text_muted,
-    text_primary, text_secondary, PreviewTile, UiTheme,
+    btn_on_accent, card_frame, crimson, crimson_tint, cyan, cyan_tint, dark_lab_frame,
+    draw_desktop_tile_preview, draw_split_resource_bar, emerald, emerald_tint, ink_surface,
+    paper_text, status_pill, studio_marker, text_muted, text_primary, text_secondary, PreviewTile,
+    UiTheme,
 };
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
@@ -747,8 +748,26 @@ impl AzezApp {
 
         for (idx, m) in group.members.iter().enumerate() {
             let clean_name = normalize_instance_name(&m.instance_name);
+            // If this group member is already running, just snap it to its saved position instead of duplicating
+            if let Some(existing) = self
+                .instances
+                .iter()
+                .find(|i| i.instance_name.eq_ignore_ascii_case(&clean_name))
+            {
+                if let Some(rect) = m.saved_rect {
+                    let mut pids = existing.last_tel.job.active_pids.clone();
+                    if !pids.contains(&existing.last_tel.root_pid) {
+                        pids.push(existing.last_tel.root_pid);
+                    }
+                    if let Some((hwnd, _)) = find_window_for_pids(&pids) {
+                        set_window_rect(hwnd, rect);
+                    }
+                }
+                continue;
+            }
             let persona = DevicePersona::generate_random(m.region, None, gpu_cap);
-            let restrict_folder = m.isolation_mode == CloneIsolationMode::FullSandbox;
+            let restrict_folder =
+                m.isolation_mode == CloneIsolationMode::FullSandbox && m.shared_dir.is_some();
             let cfg = CloneInstanceConfig {
                 app_path: m.app_path.clone(),
                 instance_name: clean_name.clone(),
@@ -1720,11 +1739,12 @@ impl AzezApp {
                         egui::Button::new(
                             RichText::new(toggle_label)
                                 .size(13.0)
-                                .color(Color32::BLACK)
+                                .color(btn_on_accent())
                                 .strong(),
                         )
                         .fill(if is_live { crimson() } else { emerald() })
-                        .min_size(Vec2::new(160.0, 32.0)),
+                        .corner_radius(CornerRadius::same(16))
+                        .min_size(Vec2::new(165.0, 34.0)),
                     )
                     .clicked()
                 {
@@ -1932,11 +1952,12 @@ impl AzezApp {
                     egui::Button::new(
                         RichText::new("+ Bind Device to Window")
                             .size(12.5)
-                            .color(Color32::BLACK)
+                            .color(btn_on_accent())
                             .strong(),
                     )
-                    .fill(cyan())
-                    .min_size(Vec2::new(180.0, 30.0)),
+                    .fill(ink_surface())
+                    .corner_radius(CornerRadius::same(16))
+                    .min_size(Vec2::new(190.0, 32.0)),
                 )
                 .clicked()
             {
@@ -2313,18 +2334,33 @@ impl AzezApp {
                     .add(
                         egui::Button::new(
                             RichText::new("Launch Instance")
-                                .size(14.0)
+                                .size(13.5)
                                 .strong()
-                                .color(text_primary()),
+                                .color(btn_on_accent()),
                         )
                         .fill(crimson())
-                        .min_size(Vec2::new(160.0, 38.0)),
+                        .corner_radius(CornerRadius::same(18))
+                        .min_size(Vec2::new(168.0, 38.0)),
                     )
                     .clicked()
                 {
                     self.launch_clone();
                 }
-                if ui.button("Add Desktop Shortcut").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Add Desktop Shortcut")
+                                .size(12.5)
+                                .strong()
+                                .color(text_primary()),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .corner_radius(CornerRadius::same(18))
+                        .min_size(Vec2::new(165.0, 38.0)),
+                    )
+                    .clicked()
+                {
                     let clean_app = self.clone_app_path.trim().trim_matches('"');
                     if clean_app.is_empty() {
                         self.status_banner = Some((
@@ -2400,44 +2436,51 @@ impl AzezApp {
             });
         });
 
-        // Instance Groups (1-Click Multi-Launch + Auto-Balance + Exact Screen Position Restore)
-        ui.add_space(12.0);
-        card_frame().show(ui, |ui| {
+        // Instance Groups — Signature Dark-Ink Studio Fleet Board (`azezify-beta` `.lab`)
+        ui.add_space(14.0);
+        dark_lab_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "INSTANCE GROUPS — 1-CLICK MULTI-LAUNCH ({})",
-                        self.saved_groups.len()
-                    ))
-                    .size(11.0)
-                    .strong()
-                    .color(text_muted()),
+                studio_marker(
+                    ui,
+                    &format!("FLEET GROUPS · 1-CLICK LAUNCH ({})", self.saved_groups.len()),
                 );
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Group Name:").color(text_secondary()));
+                ui.label(
+                    RichText::new("Group Name:")
+                        .size(12.0)
+                        .color(Color32::from_rgb(0xC8, 0xC1, 0xB0)),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_group_name)
-                        .desired_width(170.0)
+                        .desired_width(175.0)
                         .hint_text("e.g. 4x Freebuff"),
                 );
                 let open_count = self.instances.len();
                 let save_label = format!("Save {open_count} Open Window(s) as Group");
                 if ui
                     .add_enabled(
-                        open_count > 0 && !self.new_group_name.trim().is_empty(),
+                        open_count > 0,
                         egui::Button::new(
                             RichText::new(save_label)
                                 .size(11.5)
-                                .color(Color32::BLACK)
+                                .color(btn_on_accent())
                                 .strong(),
                         )
-                        .fill(cyan()),
+                        .fill(Color32::from_rgb(0xD8, 0x45, 0x2E))
+                        .corner_radius(CornerRadius::same(15))
+                        .min_size(Vec2::new(0.0, 30.0)),
                     )
                     .clicked()
                 {
+                    let chosen_name = if self.new_group_name.trim().is_empty() {
+                        format!("Group {}", self.saved_groups.len() + 1)
+                    } else {
+                        self.new_group_name.trim().to_string()
+                    };
+                    self.new_group_name = chosen_name.clone();
                     let members: Vec<InstanceGroupMember> = self
                         .instances
                         .iter()
@@ -2468,7 +2511,7 @@ impl AzezApp {
                         })
                         .collect();
                     let grp = InstanceGroup {
-                        name: self.new_group_name.trim().to_string(),
+                        name: chosen_name,
                         auto_balance: true,
                         members,
                     };
@@ -2493,14 +2536,14 @@ impl AzezApp {
             });
 
             if self.saved_groups.is_empty() {
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Open your instances (e.g. 4 Freebuffs), position them where you want on screen, then click Save to launch & auto-balance them all in 1 click.")
+                    RichText::new("Open your instances (e.g. 2 or 4 apps), arrange them on screen, then click Save to launch & auto-balance them all in 1 click.")
                         .size(11.5)
-                        .color(text_muted()),
+                        .color(Color32::from_rgb(0xA6, 0xA0, 0x92)),
                 );
             } else {
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 let mut group_to_launch: Option<InstanceGroup> = None;
                 let mut group_to_delete: Option<String> = None;
                 let mut group_to_add_open: Option<String> = None;
@@ -2509,29 +2552,44 @@ impl AzezApp {
 
                 for grp in &self.saved_groups {
                     egui::Frame::new()
-                        .fill(bg_canvas())
-                        .stroke(Stroke::new(1.0, border_hairline()))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(egui::Margin::same(10))
+                        .fill(Color32::from_rgb(0x21, 0x1F, 0x17))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(0x3B, 0x36, 0x2A)))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(egui::Margin::same(14))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(&grp.name)
                                         .strong()
-                                        .size(13.5)
-                                        .color(text_primary()),
+                                        .size(14.5)
+                                        .color(paper_text()),
                                 );
                                 status_pill(
                                     ui,
                                     &format!("{} instances · Auto-Balance", grp.members.len()),
-                                    emerald(),
-                                    bg_card_hover(),
+                                    Color32::from_rgb(0x86, 0xE3, 0xAB),
+                                    Color32::from_rgb(0x16, 0x2B, 0x20),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.small_button("Delete").clicked() {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Delete")
+                                                        .size(11.0)
+                                                        .color(Color32::from_rgb(0xC8, 0xC1, 0xB0)),
+                                                )
+                                                .fill(Color32::TRANSPARENT)
+                                                .stroke(Stroke::new(
+                                                    1.0,
+                                                    Color32::from_rgb(0x4A, 0x44, 0x35),
+                                                ))
+                                                .corner_radius(CornerRadius::same(12)),
+                                            )
+                                            .clicked()
+                                        {
                                             group_to_delete = Some(grp.name.clone());
                                         }
                                         if ui
@@ -2540,10 +2598,11 @@ impl AzezApp {
                                                 egui::Button::new(
                                                     RichText::new("+ Add Open")
                                                         .size(11.0)
-                                                        .color(Color32::BLACK)
+                                                        .color(btn_on_accent())
                                                         .strong(),
                                                 )
-                                                .fill(cyan()),
+                                                .fill(Color32::from_rgb(0x3B, 0x6E, 0xD4))
+                                                .corner_radius(CornerRadius::same(12)),
                                             )
                                             .on_hover_text(
                                                 "Add any currently open windows into this group & update their saved screen positions",
@@ -2557,10 +2616,11 @@ impl AzezApp {
                                                 egui::Button::new(
                                                     RichText::new("Launch Group")
                                                         .size(11.5)
-                                                        .color(Color32::BLACK)
+                                                        .color(btn_on_accent())
                                                         .strong(),
                                                 )
-                                                .fill(emerald()),
+                                                .fill(Color32::from_rgb(0x2F, 0x8F, 0x5B))
+                                                .corner_radius(CornerRadius::same(14)),
                                             )
                                             .clicked()
                                         {

@@ -65,7 +65,7 @@ impl UiTheme {
     }
 }
 
-static ACTIVE_THEME: AtomicU8 = AtomicU8::new(UiTheme::ObsidianDark as u8);
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(UiTheme::AzezifyLight as u8);
 
 pub fn active_theme() -> UiTheme {
     UiTheme::from_u8(ACTIVE_THEME.load(Ordering::Relaxed))
@@ -78,11 +78,11 @@ fn theme_pref_path() -> PathBuf {
         .join("ui_theme.txt")
 }
 
-/// Loads the saved theme preference, defaulting to `UiTheme::ObsidianDark`.
+/// Loads the saved theme preference, defaulting to `UiTheme::AzezifyLight` (Editorial Paper).
 pub fn load_saved_theme() -> UiTheme {
     std::fs::read_to_string(theme_pref_path())
         .map(|s| UiTheme::from_key(&s))
-        .unwrap_or(UiTheme::ObsidianDark)
+        .unwrap_or(UiTheme::AzezifyLight)
 }
 
 /// Persists the chosen theme preference for future launches.
@@ -375,13 +375,37 @@ pub fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
     ctx.set_style(style);
 }
 
+/// Crisp warm-white foreground for text inside filled accent / ink / green pill buttons.
+pub fn btn_on_accent() -> Color32 {
+    Color32::from_rgb(0xFF, 0xF8, 0xF0)
+}
+
+/// Signature deep-ink surface (`#17160F`) matching `.lab` / `.plate-card` on `azezify.com`.
+pub fn ink_surface() -> Color32 {
+    Color32::from_rgb(0x17, 0x16, 0x0F)
+}
+
+/// Signature warm-paper ink text (`#F3EFE4`) for dark-ink studio lab cards.
+pub fn paper_text() -> Color32 {
+    Color32::from_rgb(0xF3, 0xEF, 0xE4)
+}
+
+/// Signature dark-ink studio lab card (`azezify-beta` `.lab`) that contrasts cleanly on warm paper.
+pub fn dark_lab_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(ink_surface())
+        .stroke(Stroke::new(1.0, Color32::from_rgb(0x34, 0x30, 0x25)))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(20))
+}
+
 /// Elevated studio card frame matching `azezify-beta` rounded editorial geometry.
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(bg_card())
         .stroke(Stroke::new(1.0, border_hairline()))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::same(18))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(20))
 }
 
 /// Editorial section marker (`— LABEL`) matching `.marker` on `azezify-beta`.
