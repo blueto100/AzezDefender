@@ -33,9 +33,6 @@ use std::thread::{self, JoinHandle};
 use tracing::{debug, info, warn};
 use windows::core::{s, w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
-use windows::Win32::System::IO::{
-    CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus,
-};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, JobObjectAssociateCompletionPortInformation, SetInformationJobObject,
     JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
@@ -43,9 +40,12 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{
     CreateProcessW, GetCurrentThread, OpenProcess, QueryFullProcessImageNameW, ResumeThread,
-    SetThreadPriority, TerminateProcess, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
-    INFINITE, PROCESS_INFORMATION, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    SetThreadPriority, TerminateProcess, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE,
+    PROCESS_INFORMATION, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, STARTUPINFOW, THREAD_PRIORITY_HIGHEST,
+};
+use windows::Win32::System::IO::{
+    CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus,
 };
 
 /// `JOB_OBJECT_MSG_NEW_PROCESS` from `WinNT.h`.
@@ -58,13 +58,8 @@ const JOB_COMPLETION_KEY: usize = 0xA2E2_0001;
 const SHUTDOWN_COMPLETION_KEY: usize = 0xA2E2_FFFF;
 
 type NtSuspendResumeFn = unsafe extern "system" fn(HANDLE) -> i32;
-type NtQueryInformationProcessFn = unsafe extern "system" fn(
-    HANDLE,
-    u32,
-    *mut c_void,
-    u32,
-    *mut u32,
-) -> i32;
+type NtQueryInformationProcessFn =
+    unsafe extern "system" fn(HANDLE, u32, *mut c_void, u32, *mut u32) -> i32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BrowserKind {
@@ -156,7 +151,9 @@ pub fn extract_browser_target_args(cmdline: &str) -> Vec<String> {
     out.into_iter()
         .filter(|a| {
             let l = a.to_ascii_lowercase();
-            l != "--" && !l.starts_with("--source-shortcut-") && !l.starts_with("--profile-directory")
+            l != "--"
+                && !l.starts_with("--source-shortcut-")
+                && !l.starts_with("--profile-directory")
         })
         .collect()
 }
@@ -502,7 +499,8 @@ fn handle_new_job_process(
         ),
     );
 
-    if let Err(err) = spawn_isolated_browser_in_job(&image_path, &isolated_cmdline, env_map, job_handle)
+    if let Err(err) =
+        spawn_isolated_browser_in_job(&image_path, &isolated_cmdline, env_map, job_handle)
     {
         warn!(%err, "Failed to re-launch isolated browser after intercept");
     }
@@ -513,11 +511,18 @@ fn query_process_image_path(proc_h: HANDLE) -> Option<PathBuf> {
     let mut len = buf.len() as u32;
     // SAFETY: `buf` is a valid writable UTF-16 buffer of length `len`.
     let ok = unsafe {
-        QueryFullProcessImageNameW(proc_h, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len)
-            .is_ok()
+        QueryFullProcessImageNameW(
+            proc_h,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
     };
     if ok && len > 0 {
-        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buf[..len as usize],
+        )))
     } else {
         None
     }
@@ -632,7 +637,10 @@ fn spawn_isolated_browser_in_job(
         })?;
 
         if let Err(err) = AssignProcessToJobObject(job_handle, pi.hProcess) {
-            debug!(?err, "AssignProcessToJobObject(IsolatedBrowser) returned error");
+            debug!(
+                ?err,
+                "AssignProcessToJobObject(IsolatedBrowser) returned error"
+            );
         }
         ResumeThread(pi.hThread);
         let pid = pi.dwProcessId;

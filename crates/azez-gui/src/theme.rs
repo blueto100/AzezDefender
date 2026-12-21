@@ -527,7 +527,11 @@ pub fn draw_desktop_tile_preview(ui: &mut egui::Ui, tiles: &[PreviewTile]) {
             .shrink(2.0)
         };
 
-        painter.rect_filled(tile_rect, CornerRadius::same(5), t.color.linear_multiply(0.24));
+        painter.rect_filled(
+            tile_rect,
+            CornerRadius::same(5),
+            t.color.linear_multiply(0.24),
+        );
         painter.rect_stroke(
             tile_rect,
             CornerRadius::same(5),
@@ -598,8 +602,7 @@ pub fn draw_split_resource_bar(
             let host_w = rect.width() - pool_w;
 
             if pool_w > 1.0 {
-                let r_pool =
-                    egui::Rect::from_min_size(rect.min, egui::vec2(pool_w, rect.height()));
+                let r_pool = egui::Rect::from_min_size(rect.min, egui::vec2(pool_w, rect.height()));
                 p.rect_filled(r_pool, CornerRadius::same(4), bar_color);
             }
             if host_w > 1.0 {

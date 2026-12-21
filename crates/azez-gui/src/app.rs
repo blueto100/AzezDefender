@@ -1442,14 +1442,13 @@ impl eframe::App for AzezApp {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new(routing_label)
-                                                .size(12.0)
-                                                .strong()
-                                                .color(if input_active {
+                                            RichText::new(routing_label).size(12.0).strong().color(
+                                                if input_active {
                                                     bg_canvas()
                                                 } else {
                                                     text_secondary()
-                                                }),
+                                                },
+                                            ),
                                         )
                                         .fill(if input_active {
                                             if self.input_router.is_active() {
@@ -1691,10 +1690,7 @@ impl AzezApp {
                     } else {
                         title
                     };
-                    out.push((
-                        hwnd,
-                        format!("@{} — {}", inst.instance_name, clean_title),
-                    ));
+                    out.push((hwnd, format!("@{} — {}", inst.instance_name, clean_title)));
                 }
             }
         }
@@ -1894,11 +1890,7 @@ impl AzezApp {
                     .show_ui(ui, |ui| {
                         for dev in &self.detected_devices {
                             let tag = format!("[{}] {}", dev.kind.label(), dev.label);
-                            ui.selectable_value(
-                                &mut self.selected_input_device,
-                                Some(dev.id),
-                                tag,
-                            );
+                            ui.selectable_value(&mut self.selected_input_device, Some(dev.id), tag);
                         }
                     });
             });
@@ -1952,8 +1944,7 @@ impl AzezApp {
             }
 
             ui.add_space(10.0);
-            let can_bind =
-                self.selected_input_device.is_some() && self.selected_target_hwnd != 0;
+            let can_bind = self.selected_input_device.is_some() && self.selected_target_hwnd != 0;
             if ui
                 .add_enabled(
                     can_bind,

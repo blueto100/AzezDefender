@@ -19,12 +19,12 @@ use std::time::Duration;
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC};
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, RegisterRawInputDevices,
     HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RIDEV_INPUTSINK,
     RIDI_DEVICENAME, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect,
     GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsWindow, IsWindowVisible, PostMessageW,
@@ -81,7 +81,11 @@ fn load_xinput_get_state() -> Option<XInputGetStateFn> {
     let ptr = *CACHED.get_or_init(|| {
         // SAFETY: Standard Win32 `LoadLibraryW` + `GetProcAddress` for official XInput DLLs.
         unsafe {
-            for dll in [w!("xinput1_4.dll"), w!("xinput1_3.dll"), w!("xinput9_1_0.dll")] {
+            for dll in [
+                w!("xinput1_4.dll"),
+                w!("xinput1_3.dll"),
+                w!("xinput9_1_0.dll"),
+            ] {
                 if let Ok(h) = LoadLibraryW(dll) {
                     if let Some(sym) = GetProcAddress(h, s!("XInputGetState")) {
                         return Some(sym as usize);
@@ -230,9 +234,8 @@ pub fn enumerate_input_devices() -> Vec<DetectedInputDevice> {
     // 2. Win32 Raw Input Keyboards & Mice
     let mut count: u32 = 0;
     // SAFETY: Querying required device count with `None` buffer is documented Win32.
-    let _ = unsafe {
-        GetRawInputDeviceList(None, &mut count, size_of::<RAWINPUTDEVICELIST>() as u32)
-    };
+    let _ =
+        unsafe { GetRawInputDeviceList(None, &mut count, size_of::<RAWINPUTDEVICELIST>() as u32) };
     if count > 0 {
         let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
         // SAFETY: `list` has room for `count` `RAWINPUTDEVICELIST` entries.
@@ -255,9 +258,7 @@ pub fn enumerate_input_devices() -> Vec<DetectedInputDevice> {
                 let vid_pid = parse_vid_pid(&path);
                 if entry.dwType == RIM_TYPEKEYBOARD {
                     kb_idx += 1;
-                    let suffix = vid_pid
-                        .map(|vp| format!(" ({vp})"))
-                        .unwrap_or_default();
+                    let suffix = vid_pid.map(|vp| format!(" ({vp})")).unwrap_or_default();
                     devices.push(DetectedInputDevice {
                         id: InputDeviceId::Keyboard(entry.hDevice.0 as isize),
                         kind: InputDeviceKind::Keyboard,
@@ -267,9 +268,7 @@ pub fn enumerate_input_devices() -> Vec<DetectedInputDevice> {
                     });
                 } else if entry.dwType == RIM_TYPEMOUSE {
                     mouse_idx += 1;
-                    let suffix = vid_pid
-                        .map(|vp| format!(" ({vp})"))
-                        .unwrap_or_default();
+                    let suffix = vid_pid.map(|vp| format!(" ({vp})")).unwrap_or_default();
                     devices.push(DetectedInputDevice {
                         id: InputDeviceId::Mouse(entry.hDevice.0 as isize),
                         kind: InputDeviceKind::Mouse,
@@ -313,9 +312,7 @@ fn parse_vid_pid(path: &str) -> Option<String> {
     let upper = path.to_ascii_uppercase();
     let vid_pos = upper.find("VID_")?;
     let vid = upper.get(vid_pos + 4..vid_pos + 8)?;
-    let pid = upper
-        .find("PID_")
-        .and_then(|p| upper.get(p + 4..p + 8));
+    let pid = upper.find("PID_").and_then(|p| upper.get(p + 4..p + 8));
     Some(match pid {
         Some(p) => format!("VID:{vid} PID:{p}"),
         None => format!("VID:{vid}"),
@@ -437,12 +434,7 @@ impl InputRouterHandle {
     }
 
     pub fn snapshot(&self) -> InputRouterSnapshot {
-        let last = self
-            .state
-            .last_active
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
+        let last = self.state.last_active.lock().ok().and_then(|g| g.clone());
         InputRouterSnapshot {
             routing_active: self.state.routing_active.load(Ordering::Relaxed),
             events_routed: self.state.events_routed.load(Ordering::Relaxed),
@@ -460,7 +452,12 @@ impl Drop for InputRouterHandle {
             if *h != 0 {
                 // SAFETY: Posting `WM_STOP_ROUTER` to our own message-only window exits its loop.
                 unsafe {
-                    let _ = PostMessageW(HWND(*h as *mut c_void), WM_STOP_ROUTER, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(
+                        HWND(*h as *mut c_void),
+                        WM_STOP_ROUTER,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
                 }
             }
         }
@@ -608,7 +605,9 @@ unsafe fn process_wm_input(h_raw: HRAWINPUT, state: &SharedRouterState) {
         let dev_id = InputDeviceId::Mouse(h_dev);
         let btn_flags = ms.Anonymous.Anonymous.usButtonFlags as u32;
         if (btn_flags
-            & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN))
+            & (RI_MOUSE_LEFT_BUTTON_DOWN
+                | RI_MOUSE_RIGHT_BUTTON_DOWN
+                | RI_MOUSE_MIDDLE_BUTTON_DOWN))
             != 0
         {
             if let Ok(mut g) = state.last_active.lock() {
@@ -620,7 +619,14 @@ unsafe fn process_wm_input(h_raw: HRAWINPUT, state: &SharedRouterState) {
         }
         let target_hwnd = lookup_bound_hwnd(state, dev_id);
         if let Some(target) = target_hwnd {
-            route_mouse_raw(state, target, ms.lLastX, ms.lLastY, btn_flags, ms.Anonymous.Anonymous.usButtonData as i16);
+            route_mouse_raw(
+                state,
+                target,
+                ms.lLastX,
+                ms.lLastY,
+                btn_flags,
+                ms.Anonymous.Anonymous.usButtonData as i16,
+            );
             state.events_routed.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -869,11 +875,8 @@ fn run_xinput_loop(state: Arc<SharedRouterState>) {
 
     while !state.stop_flag.load(Ordering::Relaxed) {
         let active = state.routing_active.load(Ordering::Relaxed);
-        let bindings_snapshot: Vec<InputRouteBinding> = state
-            .bindings
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let bindings_snapshot: Vec<InputRouteBinding> =
+            state.bindings.lock().map(|g| g.clone()).unwrap_or_default();
 
         for slot in 0..4usize {
             let Some(gp) = poll_xinput_slot(slot as u32) else {
@@ -931,10 +934,7 @@ fn run_xinput_loop(state: Arc<SharedRouterState>) {
                 evaluate_gamepad_preset(&gp, binding.preset);
 
             // Key releases
-            let to_release: Vec<u32> = held_keys[slot]
-                .difference(&desired_keys)
-                .copied()
-                .collect();
+            let to_release: Vec<u32> = held_keys[slot].difference(&desired_keys).copied().collect();
             for vk in to_release {
                 post_key_event(hwnd, vk, 0, is_extended_vk(vk), true);
                 held_keys[slot].remove(&vk);
@@ -942,10 +942,7 @@ fn run_xinput_loop(state: Arc<SharedRouterState>) {
             }
 
             // Key presses
-            let to_press: Vec<u32> = desired_keys
-                .difference(&held_keys[slot])
-                .copied()
-                .collect();
+            let to_press: Vec<u32> = desired_keys.difference(&held_keys[slot]).copied().collect();
             for vk in to_press {
                 post_key_event(hwnd, vk, 0, is_extended_vk(vk), false);
                 held_keys[slot].insert(vk);
@@ -987,7 +984,8 @@ mod tests {
 
     #[test]
     fn parses_vid_pid_from_raw_input_device_path() {
-        let p = r"\\?\HID#VID_046D&PID_C539&MI_01&Col01#7&12345#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+        let p =
+            r"\\?\HID#VID_046D&PID_C539&MI_01&Col01#7&12345#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
         assert_eq!(parse_vid_pid(p).as_deref(), Some("VID:046D PID:C539"));
     }
 
