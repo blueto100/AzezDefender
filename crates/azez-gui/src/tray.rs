@@ -100,16 +100,6 @@ unsafe fn apply_rounding_to_hwnd(h: HWND) {
         (&pref as *const u32).cast(),
         std::mem::size_of::<u32>() as u32,
     );
-    let mut rect = windows::Win32::Foundation::RECT::default();
-    if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(h, &mut rect).is_ok() {
-        let w = (rect.right - rect.left).max(1);
-        let ht = (rect.bottom - rect.top).max(1);
-        let rgn = windows::Win32::Graphics::Gdi::CreateRoundRectRgn(0, 0, w + 1, ht + 1, 20, 20);
-        if !rgn.is_invalid() {
-            // Note: Windows owns `rgn` after `SetWindowRgn` succeeds; do NOT call DeleteObject.
-            let _ = windows::Win32::Graphics::Gdi::SetWindowRgn(h, rgn, true);
-        }
-    }
 }
 
 /// Ensures our visible borderless window stays rounded on initial show and after every resize.

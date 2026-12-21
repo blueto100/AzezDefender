@@ -1123,6 +1123,10 @@ impl AzezApp {
 }
 
 impl eframe::App for AzezApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Rgba::TRANSPARENT.to_array()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.initial_focus_sent {
             self.initial_focus_sent = true;
@@ -1175,323 +1179,373 @@ impl eframe::App for AzezApp {
             if !self.instances.is_empty() { 33 } else { 150 },
         ));
 
-        // 1. Borderless Custom Top Drag Bar (NO native Windows controls)
-        egui::TopBottomPanel::top("azez_topbar")
-            .exact_height(46.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(bg_sidebar())
-                    .stroke(Stroke::new(1.0, border_hairline()))
-                    .inner_margin(egui::Margin::symmetric(14, 0)),
-            )
-            .show(ctx, |ui| {
-                let drag = ui.interact(
-                    ui.max_rect(),
-                    ui.id().with("drag"),
-                    egui::Sense::click_and_drag(),
-                );
-                if drag.drag_started() {
-                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-                }
-
-                ui.horizontal_centered(|ui| {
-                    if let Some(tex) = &self.logo_tex {
-                        ui.image((tex.id(), Vec2::new(24.0, 24.0)));
-                    }
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(if self.cloner_only {
-                            "AzezDefender Cloner"
-                        } else {
-                            "AzezDefender"
-                        })
-                        .size(15.0)
-                        .strong()
-                        .color(text_primary()),
-                    );
-                    ui.add_space(10.0);
-
-                    let active_count = self.instances.len();
-                    if active_count > 0 {
-                        status_pill(
-                            ui,
-                            &format!("{active_count} ACTIVE"),
-                            emerald(),
-                            emerald_tint(),
-                        );
-                    } else {
-                        status_pill(ui, "READY", emerald(), emerald_tint());
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("X")
-                                        .size(13.0)
-                                        .strong()
-                                        .color(text_secondary()),
-                                )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .min_size(Vec2::new(28.0, 26.0)),
-                            )
-                            .on_hover_text("Hide to System Tray (Right-click tray icon to Quit)")
-                            .clicked()
-                        {
-                            self.window_visible = false;
-                            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("-")
-                                        .size(15.0)
-                                        .strong()
-                                        .color(text_secondary()),
-                                )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .min_size(Vec2::new(28.0, 26.0)),
-                            )
-                            .on_hover_text("Minimize to System Tray")
-                            .clicked()
-                        {
-                            self.window_visible = false;
-                            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("i")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(text_secondary()),
-                                )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0, border_hairline()))
-                                .min_size(Vec2::new(24.0, 24.0)),
-                            )
-                            .on_hover_text("About AzezDefender")
-                            .clicked()
-                        {
-                            self.show_about = !self.show_about;
-                        }
-                        ui.add_space(6.0);
-                        let mut chosen_theme = self.ui_theme;
-                        egui::ComboBox::from_id_salt("azez_theme_selector")
-                            .width(106.0)
-                            .selected_text(
-                                RichText::new(chosen_theme.label())
-                                    .size(11.5)
-                                    .color(text_secondary()),
-                            )
-                            .show_ui(ui, |ui| {
-                                for candidate in UiTheme::ALL {
-                                    ui.selectable_value(
-                                        &mut chosen_theme,
-                                        candidate,
-                                        candidate.label(),
-                                    );
-                                }
-                            });
-                        if chosen_theme != self.ui_theme {
-                            self.ui_theme = chosen_theme;
-                            theme::apply_theme(ctx, chosen_theme);
-                            theme::save_theme(chosen_theme);
-                        }
-                        if self.cloner_only {
-                            ui.add_space(6.0);
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Full UI").size(11.0).color(text_secondary()),
-                                    )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::new(1.0, border_hairline()))
-                                    .min_size(Vec2::new(56.0, 24.0)),
-                                )
-                                .on_hover_text("Switch to full AzezDefender dashboard")
-                                .clicked()
-                            {
-                                self.cloner_only = false;
-                            }
-                        }
-                    });
-                });
-            });
-
-        // 2. Clean Left Navigation Rail (hidden in compact `--cloner-only` mini mode)
-        if !self.cloner_only {
-            egui::SidePanel::left("azez_left_nav")
-                .resizable(true)
-                .default_width(180.0)
-                .width_range(148.0..=240.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(bg_sidebar())
-                        .stroke(Stroke::new(1.0, border_hairline()))
-                        .inner_margin(egui::Margin::same(12)),
-                )
-                .show(ctx, |ui| {
-                    ui.add_space(6.0);
-                    nav_item(ui, &mut self.view, ActiveView::QuickLaunch, "Quick Launch");
-                    nav_item(
-                        ui,
-                        &mut self.view,
-                        ActiveView::Telemetry,
-                        "Performance & Split",
-                    );
-                    nav_item(
-                        ui,
-                        &mut self.view,
-                        ActiveView::AuditFeed,
-                        "Activity & Security",
-                    );
-                    nav_item(
-                        ui,
-                        &mut self.view,
-                        ActiveView::Instances,
-                        "Instances & Clones",
-                    );
-                    nav_item(
-                        ui,
-                        &mut self.view,
-                        ActiveView::InputRouting,
-                        "Input Routing",
-                    );
-                });
-        }
-
-        // 3. Connected Right-Hand Live Monitor & Controls Sidebar (fluidly resizable; auto-hides on narrow windows)
-        if ctx.screen_rect().width() >= 680.0 {
-            egui::SidePanel::right("azez_live_monitor")
-                .resizable(true)
-                .default_width(290.0)
-                .width_range(220.0..=420.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(bg_sidebar())
-                        .stroke(Stroke::new(1.0, border_hairline()))
-                        .inner_margin(egui::Margin::same(14)),
-                )
-                .show(ctx, |ui| {
-                    self.render_connected_monitor_sidebar(ui);
-                });
-        }
-
-        // 4. Main Workspace Canvas
+        // Outer GPU-antialiased rounded window frame (transparent viewport corners)
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(bg_canvas())
-                    .inner_margin(egui::Margin::same(20)),
+                    .corner_radius(CornerRadius::same(14))
+                    .stroke(Stroke::new(1.0, border_hairline()))
+                    .inner_margin(egui::Margin::same(1)),
             )
             .show(ctx, |ui| {
-                if let Some((msg, color)) = self.status_banner.clone() {
-                    egui::Frame::new()
-                        .fill(bg_card())
-                        .stroke(Stroke::new(1.0, color.linear_multiply(0.75)))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(msg).color(color).size(12.5));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("X").clicked() {
-                                            self.status_banner = None;
-                                        }
-                                    },
-                                );
-                            });
-                        });
-                    ui.add_space(12.0);
-                }
+                // 1. Borderless Custom Top Drag Bar (NO native Windows controls)
+                egui::TopBottomPanel::top("azez_topbar")
+                    .exact_height(46.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(bg_sidebar())
+                            .corner_radius(CornerRadius {
+                                nw: 13,
+                                ne: 13,
+                                sw: 0,
+                                se: 0,
+                            })
+                            .stroke(Stroke::new(1.0, border_hairline()))
+                            .inner_margin(egui::Margin::symmetric(14, 0)),
+                    )
+                    .show_inside(ui, |ui| {
+                        let drag = ui.interact(
+                            ui.max_rect(),
+                            ui.id().with("drag"),
+                            egui::Sense::click_and_drag(),
+                        );
+                        if drag.drag_started() {
+                            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                        }
 
-                if self.cloner_only {
-                    egui::Frame::new()
-                        .fill(bg_card())
-                        .stroke(Stroke::new(1.0, border_hairline()))
-                        .corner_radius(CornerRadius::same(18))
-                        .inner_margin(egui::Margin::same(4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let cloner_active = self.view == ActiveView::Instances;
-                                let input_active = self.view == ActiveView::InputRouting;
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Instances & Clones")
-                                                .size(12.0)
-                                                .strong()
-                                                .color(if cloner_active {
-                                                    bg_canvas()
-                                                } else {
-                                                    text_secondary()
-                                                }),
-                                        )
-                                        .fill(if cloner_active {
-                                            text_primary()
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        })
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(14))
-                                        .min_size(Vec2::new(148.0, 28.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    self.view = ActiveView::Instances;
-                                }
-                                let routing_label = if self.input_router.is_active() {
-                                    format!("Input Routing · {} LIVE", self.input_bindings.len())
+                        ui.horizontal_centered(|ui| {
+                            if let Some(tex) = &self.logo_tex {
+                                ui.image((tex.id(), Vec2::new(24.0, 24.0)));
+                            }
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(if self.cloner_only {
+                                    "AzezDefender Cloner"
                                 } else {
-                                    "Input Routing".to_string()
-                                };
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(routing_label).size(12.0).strong().color(
-                                                if input_active {
-                                                    bg_canvas()
-                                                } else {
-                                                    text_secondary()
-                                                },
-                                            ),
+                                    "AzezDefender"
+                                })
+                                .size(15.0)
+                                .strong()
+                                .color(text_primary()),
+                            );
+                            ui.add_space(10.0);
+
+                            let active_count = self.instances.len();
+                            if active_count > 0 {
+                                status_pill(
+                                    ui,
+                                    &format!("{active_count} ACTIVE"),
+                                    emerald(),
+                                    emerald_tint(),
+                                );
+                            } else {
+                                status_pill(ui, "READY", emerald(), emerald_tint());
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("X")
+                                                    .size(13.0)
+                                                    .strong()
+                                                    .color(text_secondary()),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::NONE)
+                                            .min_size(Vec2::new(28.0, 26.0)),
                                         )
-                                        .fill(if input_active {
-                                            if self.input_router.is_active() {
-                                                emerald()
-                                            } else {
-                                                text_primary()
+                                        .on_hover_text(
+                                            "Hide to System Tray (Right-click tray icon to Quit)",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.window_visible = false;
+                                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("-")
+                                                    .size(15.0)
+                                                    .strong()
+                                                    .color(text_secondary()),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::NONE)
+                                            .min_size(Vec2::new(28.0, 26.0)),
+                                        )
+                                        .on_hover_text("Minimize to System Tray")
+                                        .clicked()
+                                    {
+                                        self.window_visible = false;
+                                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("i")
+                                                    .size(12.5)
+                                                    .strong()
+                                                    .color(text_secondary()),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::new(1.0, border_hairline()))
+                                            .min_size(Vec2::new(24.0, 24.0)),
+                                        )
+                                        .on_hover_text("About AzezDefender")
+                                        .clicked()
+                                    {
+                                        self.show_about = !self.show_about;
+                                    }
+                                    ui.add_space(6.0);
+                                    let mut chosen_theme = self.ui_theme;
+                                    egui::ComboBox::from_id_salt("azez_theme_selector")
+                                        .width(106.0)
+                                        .selected_text(
+                                            RichText::new(chosen_theme.label())
+                                                .size(11.5)
+                                                .color(text_secondary()),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for candidate in UiTheme::ALL {
+                                                ui.selectable_value(
+                                                    &mut chosen_theme,
+                                                    candidate,
+                                                    candidate.label(),
+                                                );
                                             }
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        })
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(14))
-                                        .min_size(Vec2::new(148.0, 28.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    self.detected_devices = enumerate_input_devices();
-                                    self.routable_windows = self.collect_routable_targets();
-                                    self.view = ActiveView::InputRouting;
-                                }
-                            });
+                                        });
+                                    if chosen_theme != self.ui_theme {
+                                        self.ui_theme = chosen_theme;
+                                        theme::apply_theme(ctx, chosen_theme);
+                                        theme::save_theme(chosen_theme);
+                                    }
+                                    if self.cloner_only {
+                                        ui.add_space(6.0);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Full UI")
+                                                        .size(11.0)
+                                                        .color(text_secondary()),
+                                                )
+                                                .fill(Color32::TRANSPARENT)
+                                                .stroke(Stroke::new(1.0, border_hairline()))
+                                                .min_size(Vec2::new(56.0, 24.0)),
+                                            )
+                                            .on_hover_text("Switch to full AzezDefender dashboard")
+                                            .clicked()
+                                        {
+                                            self.cloner_only = false;
+                                        }
+                                    }
+                                },
+                            );
                         });
-                    ui.add_space(12.0);
+                    });
+
+                // 2. Clean Left Navigation Rail (hidden in compact `--cloner-only` mini mode)
+                if !self.cloner_only {
+                    egui::SidePanel::left("azez_left_nav")
+                        .resizable(true)
+                        .default_width(180.0)
+                        .width_range(148.0..=240.0)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(bg_sidebar())
+                                .corner_radius(CornerRadius {
+                                    nw: 0,
+                                    ne: 0,
+                                    sw: 13,
+                                    se: 0,
+                                })
+                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .inner_margin(egui::Margin::same(12)),
+                        )
+                        .show_inside(ui, |ui| {
+                            ui.add_space(6.0);
+                            nav_item(ui, &mut self.view, ActiveView::QuickLaunch, "Quick Launch");
+                            nav_item(
+                                ui,
+                                &mut self.view,
+                                ActiveView::Telemetry,
+                                "Performance & Split",
+                            );
+                            nav_item(
+                                ui,
+                                &mut self.view,
+                                ActiveView::AuditFeed,
+                                "Activity & Security",
+                            );
+                            nav_item(
+                                ui,
+                                &mut self.view,
+                                ActiveView::Instances,
+                                "Instances & Clones",
+                            );
+                            nav_item(
+                                ui,
+                                &mut self.view,
+                                ActiveView::InputRouting,
+                                "Input Routing",
+                            );
+                        });
                 }
 
-                egui::ScrollArea::vertical().show(ui, |ui| match self.view {
-                    ActiveView::QuickLaunch => self.render_quick_launch_view(ui),
-                    ActiveView::Telemetry => self.render_telemetry_view(ui),
-                    ActiveView::AuditFeed => self.render_audit_feed_view(ui),
-                    ActiveView::Instances => self.render_cloner_view(ui),
-                    ActiveView::InputRouting => self.render_input_routing_view(ui),
-                });
+                // 3. Connected Right-Hand Live Monitor & Controls Sidebar (fluidly resizable; auto-hides on narrow windows)
+                if ctx.screen_rect().width() >= 680.0 {
+                    egui::SidePanel::right("azez_live_monitor")
+                        .resizable(true)
+                        .default_width(290.0)
+                        .width_range(220.0..=420.0)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(bg_sidebar())
+                                .corner_radius(CornerRadius {
+                                    nw: 0,
+                                    ne: 0,
+                                    sw: 0,
+                                    se: 13,
+                                })
+                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .inner_margin(egui::Margin::same(14)),
+                        )
+                        .show_inside(ui, |ui| {
+                            self.render_connected_monitor_sidebar(ui);
+                        });
+                }
+
+                // 4. Main Workspace Canvas
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(bg_canvas())
+                            .corner_radius(CornerRadius {
+                                nw: 0,
+                                ne: 0,
+                                sw: if self.cloner_only { 13 } else { 0 },
+                                se: if ctx.screen_rect().width() < 680.0 {
+                                    13
+                                } else {
+                                    0
+                                },
+                            })
+                            .inner_margin(egui::Margin::same(20)),
+                    )
+                    .show_inside(ui, |ui| {
+                        if let Some((msg, color)) = self.status_banner.clone() {
+                            egui::Frame::new()
+                                .fill(bg_card())
+                                .stroke(Stroke::new(1.0, color.linear_multiply(0.75)))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(12, 8))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(msg).color(color).size(12.5));
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("X").clicked() {
+                                                    self.status_banner = None;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                            ui.add_space(12.0);
+                        }
+
+                        if self.cloner_only {
+                            egui::Frame::new()
+                                .fill(bg_card())
+                                .stroke(Stroke::new(1.0, border_hairline()))
+                                .corner_radius(CornerRadius::same(18))
+                                .inner_margin(egui::Margin::same(4))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let cloner_active = self.view == ActiveView::Instances;
+                                        let input_active = self.view == ActiveView::InputRouting;
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Instances & Clones")
+                                                        .size(12.0)
+                                                        .strong()
+                                                        .color(if cloner_active {
+                                                            bg_canvas()
+                                                        } else {
+                                                            text_secondary()
+                                                        }),
+                                                )
+                                                .fill(if cloner_active {
+                                                    text_primary()
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                })
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(14))
+                                                .min_size(Vec2::new(148.0, 28.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.view = ActiveView::Instances;
+                                        }
+                                        let routing_label = if self.input_router.is_active() {
+                                            format!(
+                                                "Input Routing · {} LIVE",
+                                                self.input_bindings.len()
+                                            )
+                                        } else {
+                                            "Input Routing".to_string()
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(routing_label)
+                                                        .size(12.0)
+                                                        .strong()
+                                                        .color(if input_active {
+                                                            bg_canvas()
+                                                        } else {
+                                                            text_secondary()
+                                                        }),
+                                                )
+                                                .fill(if input_active {
+                                                    if self.input_router.is_active() {
+                                                        emerald()
+                                                    } else {
+                                                        text_primary()
+                                                    }
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                })
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(14))
+                                                .min_size(Vec2::new(148.0, 28.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.detected_devices = enumerate_input_devices();
+                                            self.routable_windows = self.collect_routable_targets();
+                                            self.view = ActiveView::InputRouting;
+                                        }
+                                    });
+                                });
+                            ui.add_space(12.0);
+                        }
+
+                        egui::ScrollArea::vertical().show(ui, |ui| match self.view {
+                            ActiveView::QuickLaunch => self.render_quick_launch_view(ui),
+                            ActiveView::Telemetry => self.render_telemetry_view(ui),
+                            ActiveView::AuditFeed => self.render_audit_feed_view(ui),
+                            ActiveView::Instances => self.render_cloner_view(ui),
+                            ActiveView::InputRouting => self.render_input_routing_view(ui),
+                        });
+                    });
             });
 
         // Clean About Modal (keeps main toolbar purely product-focused)

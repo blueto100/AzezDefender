@@ -32,6 +32,7 @@ fn main() -> eframe::Result<()> {
         .with_min_inner_size(min_size)
         .with_resizable(true)
         .with_decorations(false) // Borderless — no native Windows titlebar or controls
+        .with_transparent(true) // Enables GPU-antialiased 14px rounded window corners
         .with_visible(true)
         .with_active(true)
         .with_drag_and_drop(true);
