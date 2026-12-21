@@ -1313,7 +1313,9 @@ impl eframe::App for AzezApp {
         // 2. Clean Left Navigation Rail (hidden in compact `--cloner-only` mini mode)
         if !self.cloner_only {
             egui::SidePanel::left("azez_left_nav")
-                .exact_width(180.0)
+                .resizable(true)
+                .default_width(180.0)
+                .width_range(148.0..=240.0)
                 .frame(
                     egui::Frame::new()
                         .fill(bg_sidebar())
@@ -1350,18 +1352,22 @@ impl eframe::App for AzezApp {
                 });
         }
 
-        // 3. Connected Right-Hand Live Monitor & Controls Sidebar (RAM, CPU, Freeze/Kill, Limits!)
-        egui::SidePanel::right("azez_live_monitor")
-            .exact_width(295.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(bg_sidebar())
-                    .stroke(Stroke::new(1.0, border_hairline()))
-                    .inner_margin(egui::Margin::same(14)),
-            )
-            .show(ctx, |ui| {
-                self.render_connected_monitor_sidebar(ui);
-            });
+        // 3. Connected Right-Hand Live Monitor & Controls Sidebar (fluidly resizable; auto-hides on narrow windows)
+        if ctx.screen_rect().width() >= 680.0 {
+            egui::SidePanel::right("azez_live_monitor")
+                .resizable(true)
+                .default_width(290.0)
+                .width_range(220.0..=420.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(bg_sidebar())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .inner_margin(egui::Margin::same(14)),
+                )
+                .show(ctx, |ui| {
+                    self.render_connected_monitor_sidebar(ui);
+                });
+        }
 
         // 4. Main Workspace Canvas
         egui::CentralPanel::default()
@@ -1881,8 +1887,9 @@ impl AzezApp {
 
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Input Device:").color(text_secondary()));
+                let combo_w = (ui.available_width() - 12.0).clamp(220.0, 460.0);
                 egui::ComboBox::from_id_salt("azez_input_device_picker")
-                    .width(280.0)
+                    .width(combo_w)
                     .selected_text(RichText::new(&selected_dev_label).size(12.0))
                     .show_ui(ui, |ui| {
                         for dev in &self.detected_devices {
@@ -1906,8 +1913,9 @@ impl AzezApp {
 
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Target Window:").color(text_secondary()));
+                let combo_w = (ui.available_width() - 12.0).clamp(220.0, 520.0);
                 egui::ComboBox::from_id_salt("azez_input_window_picker")
-                    .width(340.0)
+                    .width(combo_w)
                     .selected_text(RichText::new(&selected_win_label).size(12.0))
                     .show_ui(ui, |ui| {
                         for (hwnd, title) in &self.routable_windows {
@@ -2122,8 +2130,9 @@ impl AzezApp {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Instance Name:").color(text_secondary()));
+                let name_w = (ui.available_width() * 0.48).clamp(160.0, 360.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.clone_instance_name).desired_width(180.0),
+                    egui::TextEdit::singleline(&mut self.clone_instance_name).desired_width(name_w),
                 );
             });
 
@@ -2674,7 +2683,7 @@ impl AzezApp {
 
                             // Responsive layout: side-by-side when wide enough, stacked cleanly when narrow
                             if avail_w >= 460.0 {
-                                let preview_w = 224.0;
+                                let preview_w = (avail_w * 0.34).clamp(185.0, 310.0);
                                 let bars_w = (avail_w - preview_w - 20.0).max(180.0);
                                 ui.horizontal_top(|ui| {
                                     ui.allocate_ui_with_layout(

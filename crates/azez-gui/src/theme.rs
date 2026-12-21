@@ -455,8 +455,8 @@ pub struct PreviewTile {
 /// Miniature 16:9 desktop layout preview widget matching `azezify-beta`'s `.screen` fleet tile map.
 /// Always uses a sleek dark monitor bezel so it sits cleanly inside dark studio lab cards.
 pub fn draw_desktop_tile_preview(ui: &mut egui::Ui, tiles: &[PreviewTile]) {
-    let width = ui.available_width().clamp(160.0, 224.0);
-    let height = (width * 9.0 / 16.0).clamp(90.0, 126.0);
+    let width = ui.available_width().clamp(160.0, 320.0);
+    let height = (width * 9.0 / 16.0).clamp(90.0, 180.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
 

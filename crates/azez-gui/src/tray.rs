@@ -78,6 +78,14 @@ pub fn remove_from_main_taskbar() {
                 let _ = EnumWindows(Some(cb), LPARAM((&mut ctx as *mut Ctx) as isize));
                 for h in hwnds {
                     let _ = taskbar.DeleteTab(h);
+                    // Apply native Windows 11 rounded corners (`DWMWCP_ROUND = 2`) to our borderless window.
+                    let pref: u32 = 2;
+                    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                        h,
+                        windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
+                        (&pref as *const u32).cast(),
+                        std::mem::size_of::<u32>() as u32,
+                    );
                 }
             }
         }
