@@ -11,8 +11,9 @@ use crate::file_picker::{pick_file, pick_file_with_title, pick_folder};
 use crate::panic_hotkey::spawn_global_panic_hotkey;
 use crate::theme::{
     self, amber, amber_tint, bg_canvas, bg_card, bg_card_hover, bg_sidebar, border_hairline,
-    card_frame, crimson, crimson_tint, cyan, cyan_tint, emerald, emerald_tint, status_pill,
-    text_muted, text_primary, text_secondary, UiTheme,
+    card_frame, crimson, crimson_tint, cyan, cyan_tint, draw_desktop_tile_preview,
+    draw_split_resource_bar, emerald, emerald_tint, status_pill, studio_marker, text_muted,
+    text_primary, text_secondary, PreviewTile, UiTheme,
 };
 use crate::tray::{remove_from_main_taskbar, spawn_system_tray, TrayAction};
 use azez_core::{
@@ -1374,61 +1375,78 @@ impl eframe::App for AzezApp {
                 }
 
                 if self.cloner_only {
-                    ui.horizontal(|ui| {
-                        let cloner_active = self.view == ActiveView::Instances;
-                        let input_active = self.view == ActiveView::InputRouting;
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Instances & Clones")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(if cloner_active {
-                                            Color32::BLACK
+                    egui::Frame::new()
+                        .fill(bg_card())
+                        .stroke(Stroke::new(1.0, border_hairline()))
+                        .corner_radius(CornerRadius::same(18))
+                        .inner_margin(egui::Margin::same(4))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let cloner_active = self.view == ActiveView::Instances;
+                                let input_active = self.view == ActiveView::InputRouting;
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Instances & Clones")
+                                                .size(12.0)
+                                                .strong()
+                                                .color(if cloner_active {
+                                                    bg_canvas()
+                                                } else {
+                                                    text_secondary()
+                                                }),
+                                        )
+                                        .fill(if cloner_active {
+                                            text_primary()
                                         } else {
-                                            text_secondary()
-                                        }),
-                                )
-                                .fill(if cloner_active { cyan() } else { bg_card() })
-                                .stroke(Stroke::new(1.0, border_hairline()))
-                                .min_size(Vec2::new(145.0, 30.0)),
-                            )
-                            .clicked()
-                        {
-                            self.view = ActiveView::Instances;
-                        }
-                        let routing_label = if self.input_router.is_active() {
-                            format!("Input Routing ({} LIVE)", self.input_bindings.len())
-                        } else {
-                            "Input Routing".to_string()
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(routing_label)
-                                        .size(12.5)
-                                        .strong()
-                                        .color(if input_active {
-                                            Color32::BLACK
-                                        } else {
-                                            text_secondary()
-                                        }),
-                                )
-                                .fill(if input_active {
-                                    emerald()
+                                            Color32::TRANSPARENT
+                                        })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(14))
+                                        .min_size(Vec2::new(148.0, 28.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.view = ActiveView::Instances;
+                                }
+                                let routing_label = if self.input_router.is_active() {
+                                    format!("Input Routing · {} LIVE", self.input_bindings.len())
                                 } else {
-                                    bg_card()
-                                })
-                                .stroke(Stroke::new(1.0, border_hairline()))
-                                .min_size(Vec2::new(145.0, 30.0)),
-                            )
-                            .clicked()
-                        {
-                            self.detected_devices = enumerate_input_devices();
-                            self.routable_windows = self.collect_routable_targets();
-                            self.view = ActiveView::InputRouting;
-                        }
-                    });
+                                    "Input Routing".to_string()
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(routing_label)
+                                                .size(12.0)
+                                                .strong()
+                                                .color(if input_active {
+                                                    bg_canvas()
+                                                } else {
+                                                    text_secondary()
+                                                }),
+                                        )
+                                        .fill(if input_active {
+                                            if self.input_router.is_active() {
+                                                emerald()
+                                            } else {
+                                                text_primary()
+                                            }
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(14))
+                                        .min_size(Vec2::new(148.0, 28.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.detected_devices = enumerate_input_devices();
+                                    self.routable_windows = self.collect_routable_targets();
+                                    self.view = ActiveView::InputRouting;
+                                }
+                            });
+                        });
                     ui.add_space(12.0);
                 }
 
@@ -1669,6 +1687,8 @@ impl AzezApp {
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                studio_marker(ui, "INPUT ROUTING · MULTI-SEAT");
+                ui.add_space(2.0);
                 ui.label(
                     RichText::new("Multi-Device Input Routing")
                         .size(20.0)
@@ -2549,32 +2569,87 @@ impl AzezApp {
                                     },
                                 );
                             });
-                            ui.add_space(4.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for m in &grp.members {
-                                    let pos_txt = m
-                                        .saved_rect
-                                        .map(|r| format!(" ({},{} {}x{})", r.x, r.y, r.width, r.height))
-                                        .unwrap_or_default();
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 2.0;
-                                        status_pill(
-                                            ui,
-                                            &format!("@{} · {}{}", m.instance_name, m.border_color.label(), pos_txt),
-                                            border_to_color32(m.border_color),
-                                            bg_card_hover(),
-                                        );
-                                        if ui
-                                            .small_button(RichText::new("x").size(10.0).color(text_muted()))
-                                            .on_hover_text(format!("Remove @{} from '{}'", m.instance_name, grp.name))
-                                            .clicked()
-                                        {
-                                            member_to_remove =
-                                                Some((grp.name.clone(), m.instance_name.clone()));
-                                        }
-                                    });
-                                }
-                            });
+            ui.add_space(6.0);
+            ui.columns(2, |cols| {
+                // Left column: member pills + live auto-balanced resource split bars
+                cols[0].horizontal_wrapped(|ui| {
+                    for m in &grp.members {
+                        let pos_txt = m
+                            .saved_rect
+                            .map(|r| format!(" ({},{} {}x{})", r.x, r.y, r.width, r.height))
+                            .unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            status_pill(
+                                ui,
+                                &format!(
+                                    "@{} · {}{}",
+                                    m.instance_name,
+                                    m.border_color.label(),
+                                    pos_txt
+                                ),
+                                border_to_color32(m.border_color),
+                                bg_card_hover(),
+                            );
+                            if ui
+                                .small_button(RichText::new("x").size(10.0).color(text_muted()))
+                                .on_hover_text(format!(
+                                    "Remove @{} from '{}'",
+                                    m.instance_name, grp.name
+                                ))
+                                .clicked()
+                            {
+                                member_to_remove =
+                                    Some((grp.name.clone(), m.instance_name.clone()));
+                            }
+                        });
+                    }
+                });
+                cols[0].add_space(8.0);
+                draw_split_resource_bar(
+                    &mut cols[0],
+                    "CPU",
+                    self.host_reserve_cpu,
+                    grp.members.len(),
+                    crimson(),
+                );
+                draw_split_resource_bar(
+                    &mut cols[0],
+                    "RAM",
+                    30,
+                    grp.members.len(),
+                    cyan(),
+                );
+                draw_split_resource_bar(
+                    &mut cols[0],
+                    "GPU",
+                    30,
+                    grp.members.len(),
+                    emerald(),
+                );
+
+                // Right column: miniature 16:9 desktop monitor layout preview (matches azezify-beta .screen)
+                cols[1].vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("SAVED DESKTOP LAYOUT")
+                            .monospace()
+                            .size(9.5)
+                            .strong()
+                            .color(text_muted()),
+                    );
+                    ui.add_space(3.0);
+                    let preview_tiles: Vec<PreviewTile> = grp
+                        .members
+                        .iter()
+                        .map(|m| PreviewTile {
+                            label: m.instance_name.clone(),
+                            color: border_to_color32(m.border_color),
+                            rect: m.saved_rect.map(|r| (r.x, r.y, r.width, r.height)),
+                        })
+                        .collect();
+                    draw_desktop_tile_preview(ui, &preview_tiles);
+                });
+            });
                         });
                     ui.add_space(6.0);
                 }

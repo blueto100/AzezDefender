@@ -30,9 +30,9 @@ impl UiTheme {
 
     pub fn label(self) -> &'static str {
         match self {
-            UiTheme::ObsidianDark => "Dark",
-            UiTheme::AzezifyDark => "Azezify Dark",
-            UiTheme::AzezifyLight => "Azezify Light",
+            UiTheme::ObsidianDark => "Studio Dark",
+            UiTheme::AzezifyDark => "Obsidian",
+            UiTheme::AzezifyLight => "Editorial Paper",
         }
     }
 
@@ -94,148 +94,148 @@ pub fn save_theme(theme: UiTheme) {
     let _ = std::fs::write(path, theme.as_key());
 }
 
-// Dynamic Color Token Getters (switch live whenever `apply_theme` is called)
+// Dynamic Color Token Getters (matched to Azezify Studio editorial palette)
 pub fn bg_canvas() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x09, 0x0B, 0x10),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x14, 0x10, 0x10),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xF8, 0xF7),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x14, 0x13, 0x0E),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x09, 0x0B, 0x10),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xF3, 0xEF, 0xE4),
     }
 }
 
 pub fn bg_sidebar() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x0C, 0x0F, 0x16),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x1B, 0x15, 0x15),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xF0, 0xEE),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x1B, 0x19, 0x13),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x0C, 0x0F, 0x16),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xEA, 0xE4, 0xD4),
     }
 }
 
 pub fn bg_card() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x11, 0x15, 0x1E),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x21, 0x1A, 0x1A),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x20, 0x1E, 0x17),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x11, 0x15, 0x1E),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFB, 0xF8, 0xF0),
     }
 }
 
 pub fn bg_card_hover() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x16, 0x1B, 0x26),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x2B, 0x21, 0x21),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xE9, 0xE6),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x2A, 0x27, 0x1E),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x16, 0x1B, 0x26),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xE0, 0xD8, 0xC3),
     }
 }
 
 pub fn bg_input() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x09, 0x0B, 0x10),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x14, 0x10, 0x10),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x17, 0x16, 0x0F),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x09, 0x0B, 0x10),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xFF, 0xFD, 0xF7),
     }
 }
 
 pub fn border_hairline() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x1E, 0x25, 0x34),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x3A, 0x2B, 0x2A),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xD8, 0xB8, 0xB4),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x34, 0x30, 0x25),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x1E, 0x25, 0x34),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xCE, 0xC6, 0xB2),
     }
 }
 
 pub fn border_hover() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x33, 0x41, 0x55),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x5E, 0x43, 0x41),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x29, 0x17, 0x15),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x52, 0x4B, 0x3A),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x33, 0x41, 0x55),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x17, 0x16, 0x0F),
     }
 }
 
 pub fn crimson() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0xEF, 0x44, 0x44),
-        UiTheme::AzezifyDark => Color32::from_rgb(0xE3, 0x1B, 0x23),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xB9, 0x00, 0x14),
+        UiTheme::ObsidianDark => Color32::from_rgb(0xE0, 0x56, 0x3C),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xEF, 0x44, 0x44),
+        UiTheme::AzezifyLight => Color32::from_rgb(0xB2, 0x30, 0x1A),
     }
 }
 
 pub fn crimson_tint() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x2A, 0x10, 0x14, 0xFF),
-        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x36, 0x14, 0x16, 0xFF),
-        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xFF, 0xE2, 0xDE, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x36, 0x1C, 0x16, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x2A, 0x10, 0x14, 0xFF),
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xF6, 0xDC, 0xD5, 0xFF),
     }
 }
 
 pub fn emerald() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0x10, 0xB9, 0x81),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x04, 0x78, 0x57),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x46, 0xB9, 0x7A),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x10, 0xB9, 0x81),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x1C, 0x6B, 0x41),
     }
 }
 
 pub fn emerald_tint() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
-            Color32::from_rgba_premultiplied(0x0B, 0x24, 0x1D, 0xFF)
-        }
-        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xD1, 0xFA, 0xE5, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x16, 0x2B, 0x20, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x0B, 0x24, 0x1D, 0xFF),
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xDA, 0xEE, 0xE1, 0xFF),
     }
 }
 
 pub fn cyan() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0x38, 0xBD, 0xF8),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x03, 0x69, 0xA1),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x6B, 0xA1, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x38, 0xBD, 0xF8),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x27, 0x5B, 0xBA),
     }
 }
 
 pub fn cyan_tint() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
-            Color32::from_rgba_premultiplied(0x0D, 0x22, 0x30, 0xFF)
-        }
-        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xE0, 0xF2, 0xFE, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x18, 0x24, 0x38, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x0D, 0x22, 0x30, 0xFF),
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xDC, 0xE7, 0xFA, 0xFF),
     }
 }
 
 pub fn amber() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => Color32::from_rgb(0xF5, 0x9E, 0x0B),
-        UiTheme::AzezifyLight => Color32::from_rgb(0xB4, 0x53, 0x09),
+        UiTheme::ObsidianDark => Color32::from_rgb(0xE0, 0xA2, 0x3A),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x9E, 0x67, 0x0E),
     }
 }
 
 pub fn amber_tint() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark | UiTheme::AzezifyDark => {
-            Color32::from_rgba_premultiplied(0x28, 0x1E, 0x0A, 0xFF)
-        }
-        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xFE, 0xF3, 0xC7, 0xFF),
+        UiTheme::ObsidianDark => Color32::from_rgba_premultiplied(0x32, 0x26, 0x12, 0xFF),
+        UiTheme::AzezifyDark => Color32::from_rgba_premultiplied(0x28, 0x1E, 0x0A, 0xFF),
+        UiTheme::AzezifyLight => Color32::from_rgba_premultiplied(0xF6, 0xE9, 0xCC, 0xFF),
     }
 }
 
 pub fn text_primary() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0xF8, 0xFA, 0xFC),
-        UiTheme::AzezifyDark => Color32::from_rgb(0xFA, 0xF2, 0xF1),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x29, 0x17, 0x15),
+        UiTheme::ObsidianDark => Color32::from_rgb(0xF3, 0xEF, 0xE4),
+        UiTheme::AzezifyDark => Color32::from_rgb(0xF8, 0xFA, 0xFC),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x17, 0x16, 0x0F),
     }
 }
 
 pub fn text_secondary() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x94, 0xA3, 0xB8),
-        UiTheme::AzezifyDark => Color32::from_rgb(0xC2, 0xAD, 0xAB),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x5D, 0x5F, 0x5F),
+        UiTheme::ObsidianDark => Color32::from_rgb(0xAB, 0xA4, 0x94),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x94, 0xA3, 0xB8),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x57, 0x53, 0x4A),
     }
 }
 
 pub fn text_muted() -> Color32 {
     match active_theme() {
-        UiTheme::ObsidianDark => Color32::from_rgb(0x47, 0x55, 0x69),
-        UiTheme::AzezifyDark => Color32::from_rgb(0x78, 0x61, 0x5F),
-        UiTheme::AzezifyLight => Color32::from_rgb(0x8C, 0x7A, 0x78),
+        UiTheme::ObsidianDark => Color32::from_rgb(0x73, 0x6D, 0x5F),
+        UiTheme::AzezifyDark => Color32::from_rgb(0x47, 0x55, 0x69),
+        UiTheme::AzezifyLight => Color32::from_rgb(0x82, 0x7C, 0x70),
     }
 }
 
@@ -317,9 +317,9 @@ pub fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
     visuals.extreme_bg_color = bg_input();
     visuals.faint_bg_color = bg_card();
 
-    let ctrl_radius = CornerRadius::same(6);
-    visuals.window_corner_radius = CornerRadius::same(10);
-    visuals.menu_corner_radius = CornerRadius::same(8);
+    let ctrl_radius = CornerRadius::same(10);
+    visuals.window_corner_radius = CornerRadius::same(14);
+    visuals.menu_corner_radius = CornerRadius::same(10);
 
     visuals.widgets.noninteractive.bg_fill = bg_card();
     visuals.widgets.noninteractive.weak_bg_fill = bg_card();
@@ -375,29 +375,213 @@ pub fn apply_theme(ctx: &egui::Context, theme: UiTheme) {
     ctx.set_style(style);
 }
 
-/// Elevated card frame adapting automatically to the active theme.
+/// Elevated studio card frame matching `azezify-beta` rounded editorial geometry.
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(bg_card())
         .stroke(Stroke::new(1.0, border_hairline()))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(18))
 }
 
-/// Compact semantic status rectangle badge.
+/// Editorial section marker (`— LABEL`) matching `.marker` on `azezify-beta`.
+pub fn studio_marker(ui: &mut egui::Ui, label: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 12.0), egui::Sense::hover());
+        let y = rect.center().y;
+        ui.painter().line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+            Stroke::new(1.5, crimson()),
+        );
+        ui.label(
+            egui::RichText::new(label)
+                .monospace()
+                .size(10.5)
+                .strong()
+                .color(text_muted()),
+        );
+    });
+}
+
+/// Compact rounded studio status pill badge (`azezify-beta` `.tag` / `.pill-live`).
 pub fn status_pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
     ui.allocate_ui_with_layout(
-        egui::vec2(0.0, 20.0),
+        egui::vec2(0.0, 22.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             egui::Frame::new()
                 .fill(bg)
-                .stroke(Stroke::new(1.0, fg.linear_multiply(0.5)))
-                .corner_radius(CornerRadius::same(3))
-                .inner_margin(Margin::symmetric(7, 2))
+                .stroke(Stroke::new(1.0, fg.linear_multiply(0.45)))
+                .corner_radius(CornerRadius::same(11))
+                .inner_margin(Margin::symmetric(9, 2))
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(text).size(10.5).strong().color(fg));
                 });
         },
     );
+}
+
+/// A single window tile rendered inside the miniature 16:9 desktop preview widget.
+pub struct PreviewTile {
+    pub label: String,
+    pub color: Color32,
+    pub rect: Option<(i32, i32, i32, i32)>,
+}
+
+/// Miniature 16:9 desktop layout preview widget matching `azezify-beta`'s `.screen` fleet tile map.
+pub fn draw_desktop_tile_preview(ui: &mut egui::Ui, tiles: &[PreviewTile]) {
+    let width = ui.available_width().clamp(160.0, 260.0);
+    let height = (width * 9.0 / 16.0).clamp(90.0, 146.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+
+    // Monitor frame
+    painter.rect_filled(rect, CornerRadius::same(10), bg_input());
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0, border_hairline()),
+        egui::StrokeKind::Inside,
+    );
+
+    if tiles.is_empty() {
+        return;
+    }
+
+    // Normalize coordinates against virtual desktop bounds (default 2560x1440 or max extents)
+    let mut min_x = 0i32;
+    let mut min_y = 0i32;
+    let mut max_x = 1920i32;
+    let mut max_y = 1080i32;
+    for t in tiles {
+        if let Some((x, y, w, h)) = t.rect {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x + w.max(200));
+            max_y = max_y.max(y + h.max(200));
+        }
+    }
+    let span_x = (max_x - min_x).max(640) as f32;
+    let span_y = (max_y - min_y).max(360) as f32;
+    let inner = rect.shrink(6.0);
+
+    let count = tiles.len();
+    let cols = if count <= 4 { 2 } else { 3 };
+    let rows = count.div_ceil(cols).max(1);
+
+    for (idx, t) in tiles.iter().enumerate() {
+        let tile_rect = if let Some((x, y, w, h)) = t.rect {
+            let nx0 = ((x - min_x) as f32 / span_x).clamp(0.0, 0.92);
+            let ny0 = ((y - min_y) as f32 / span_y).clamp(0.0, 0.90);
+            let nx1 = (((x + w) - min_x) as f32 / span_x).clamp(nx0 + 0.08, 1.0);
+            let ny1 = (((y + h) - min_y) as f32 / span_y).clamp(ny0 + 0.10, 1.0);
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    inner.left() + nx0 * inner.width(),
+                    inner.top() + ny0 * inner.height(),
+                ),
+                egui::pos2(
+                    inner.left() + nx1 * inner.width(),
+                    inner.top() + ny1 * inner.height(),
+                ),
+            )
+            .shrink(1.5)
+        } else {
+            let c = idx % cols;
+            let r = idx / cols;
+            let cw = inner.width() / cols as f32;
+            let ch = inner.height() / rows as f32;
+            egui::Rect::from_min_size(
+                egui::pos2(inner.left() + c as f32 * cw, inner.top() + r as f32 * ch),
+                egui::vec2(cw, ch),
+            )
+            .shrink(2.0)
+        };
+
+        painter.rect_filled(tile_rect, CornerRadius::same(5), t.color.linear_multiply(0.24));
+        painter.rect_stroke(
+            tile_rect,
+            CornerRadius::same(5),
+            Stroke::new(1.5, t.color),
+            egui::StrokeKind::Inside,
+        );
+        let short = if t.label.len() > 10 {
+            &t.label[..10]
+        } else {
+            t.label.as_str()
+        };
+        painter.text(
+            tile_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            short,
+            egui::FontId::monospace(9.5),
+            text_primary(),
+        );
+    }
+}
+
+/// Dual-segment horizontal resource split bar matching `azezify-beta` `.res-bar`.
+pub fn draw_split_resource_bar(
+    ui: &mut egui::Ui,
+    label: &str,
+    host_reserve_pct: u32,
+    active_count: usize,
+    bar_color: Color32,
+) {
+    let host_clamped = host_reserve_pct.min(95);
+    let pool = 100u32.saturating_sub(host_clamped);
+    let each = if active_count > 0 {
+        pool / active_count as u32
+    } else {
+        pool
+    };
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(34.0, 16.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .monospace()
+                        .size(10.5)
+                        .strong()
+                        .color(text_muted()),
+                );
+            },
+        );
+        let bar_w = (ui.available_width() - 78.0).max(60.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 8.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(4), bg_input());
+
+        let pool_w = rect.width() * (pool as f32 / 100.0);
+        let host_w = rect.width() - pool_w;
+
+        // Per-instance share bar (left)
+        if pool_w > 1.0 {
+            let r_pool = egui::Rect::from_min_size(rect.min, egui::vec2(pool_w, rect.height()));
+            p.rect_filled(r_pool, CornerRadius::same(4), bar_color);
+        }
+        // Host reserve segment (right, muted)
+        if host_w > 1.0 {
+            let r_host = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + pool_w + 1.0, rect.top()),
+                egui::vec2((host_w - 1.0).max(0.0), rect.height()),
+            );
+            p.rect_filled(r_host, CornerRadius::same(4), border_hairline());
+        }
+
+        let summary = if active_count > 0 {
+            format!("{each}% x {active_count}")
+        } else {
+            format!("{pool}% pool")
+        };
+        ui.label(
+            egui::RichText::new(summary)
+                .monospace()
+                .size(10.5)
+                .strong()
+                .color(text_secondary()),
+        );
+    });
 }
